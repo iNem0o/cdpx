@@ -3,6 +3,20 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 cdpx uses semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- The published `schemas/scenario-fragment-v1.json` now declares the
+  `viewport` step (`desktop` or `mobile`) that the scenario parser already
+  accepted, so a schema-validated scenario no longer rejects a journey the
+  CLI runs. A contract test now requires one schema step definition per
+  parser verb.
+- `scenario validate` reported `required_authority: "observation"` for a
+  scenario whose only elevated step was `viewport`, while `scenario run`
+  required `privileged`. The static plan now uses the same classification as
+  the run preflight.
+
 ## [0.3.1] — 2026-09-12
 
 ### Fixed

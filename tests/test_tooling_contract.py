@@ -215,3 +215,96 @@ def test_release_promotes_candidate_digest_and_never_publishes_python_package():
     assert "docker buildx build" not in release
     assert "pypi" not in release.lower()
     assert "gh-action-pypi-publish" not in release
+
+
+#: One minimal valid example per executable scenario verb. A verb accepted by
+#: the parser but missing here (or from the published schema) fails the
+#: contract tests below, so the CLI and the JSON schema cannot drift apart.
+SCENARIO_STEP_EXAMPLES: dict[str, dict] = {
+    "goto": {"goto": "/product"},
+    "wait_visible": {"wait_visible": "#ready"},
+    "click": {"click": "#buy"},
+    "type": {"type": {"selector": "#password", "secret_ref": "CONTRACT_SECRET"}},
+    "frame_type": {
+        "frame_type": {
+            "selector": "iframe#card",
+            "frame_origin": "https://psp.test",
+            "secret_ref": "CONTRACT_SECRET",
+        }
+    },
+    "key": {"key": "Enter"},
+    "eval": {"eval": "window.ready === true"},
+    "wait_text": {"wait_text": ["#status", "ok"]},
+    "wait_ms": {"wait_ms": 250},
+    "viewport": {"viewport": "mobile"},
+}
+
+
+def _scenario_schema_validator():
+    from jsonschema import Draft202012Validator
+    from referencing import Registry, Resource
+
+    scenario = json.loads(Path("schemas/scenario-v1.json").read_text(encoding="utf-8"))
+    fragment = json.loads(Path("schemas/scenario-fragment-v1.json").read_text(encoding="utf-8"))
+    registry = Registry().with_resources(
+        (document["$id"], Resource.from_contents(document)) for document in (scenario, fragment)
+    )
+    Draft202012Validator.check_schema(scenario)
+    Draft202012Validator.check_schema(fragment)
+    return Draft202012Validator(scenario, registry=registry)
+
+
+def _example_scenario(step: dict) -> dict:
+    return {
+        "schema": "cdpx.scenario/v1",
+        "name": "schema_contract",
+        "context": {"base_url": "http://shop.test"},
+        "steps": [{**step, "label": "contract"}],
+    }
+
+
+def test_published_scenario_schema_declares_every_parser_step():
+    from cdpx import scenarios
+
+    assert set(SCENARIO_STEP_EXAMPLES) == scenarios.STEP_ACTIONS
+    fragment = json.loads(Path("schemas/scenario-fragment-v1.json").read_text(encoding="utf-8"))
+    declared = {
+        next(iter(fragment["$defs"][ref["$ref"].rsplit("/", 1)[1]]["required"]))
+        for ref in fragment["$defs"]["step"]["oneOf"]
+    }
+    assert declared == scenarios.STEP_ACTIONS | {"include"}
+
+
+def test_every_parser_step_example_validates_against_the_published_schema(monkeypatch):
+    from cdpx import scenarios
+
+    monkeypatch.setenv("CONTRACT_SECRET", "contract-secret-value")
+    validator = _scenario_schema_validator()
+    for verb, step in SCENARIO_STEP_EXAMPLES.items():
+        document = _example_scenario(step)
+        errors = [error.message for error in validator.iter_errors(document)]
+        assert errors == [], f"{verb}: {errors}"
+        assert scenarios.parse(document).steps[0].verb == verb
+
+
+def test_schema_rejects_what_the_parser_rejects_for_viewport():
+    validator = _scenario_schema_validator()
+    assert not validator.is_valid(_example_scenario({"viewport": "tablet"}))
+
+
+def test_scenario_validate_authority_matches_run_preflight_for_every_step(monkeypatch):
+    """`scenario validate` must never under-report the authority that the
+    run preflight will demand for the same materialized actions."""
+    from cdpx import scenarios
+    from cdpx.orchestration import OrchestrationContext
+    from cdpx.policy import max_authority
+
+    monkeypatch.setenv("CONTRACT_SECRET", "contract-secret-value")
+    context = OrchestrationContext.from_origins("http://*.test,https://*.test")
+    for verb, step in SCENARIO_STEP_EXAMPLES.items():
+        scenario = scenarios.parse(_example_scenario(step))
+        planned = scenarios.validation_result(scenario)["required_authority"]
+        prepared = scenarios.prepare(scenario, context)
+        actions = [op.action for op in prepared.operations if op.action is not None]
+        enforced = max_authority(actions).value
+        assert planned == enforced, f"{verb}: validate={planned} run={enforced}"

@@ -289,6 +289,19 @@
         "capture": {"$ref": "#/$defs/capture"}
       }
     },
+    "viewportStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["viewport"],
+      "properties": {
+        "viewport": {
+          "enum": ["desktop", "mobile"],
+          "description": "Device-metrics profile applied from this step onward; requires privileged authority."
+        },
+        "label": {"$ref": "#/$defs/label"},
+        "capture": {"$ref": "#/$defs/capture"}
+      }
+    },
     "step": {
       "oneOf": [
         {"$ref": "#/$defs/includeStep"},
@@ -300,7 +313,8 @@
         {"$ref": "#/$defs/keyStep"},
         {"$ref": "#/$defs/evalStep"},
         {"$ref": "#/$defs/waitTextStep"},
-        {"$ref": "#/$defs/waitMsStep"}
+        {"$ref": "#/$defs/waitMsStep"},
+        {"$ref": "#/$defs/viewportStep"}
       ]
     }
   }

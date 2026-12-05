@@ -456,7 +456,8 @@ Supported executable schema (`cdpx.scenario/v1`):
   profile's device metrics (desktop 1440x900 scale factor 1, mobile 390x844
   scale factor 3) from that step onward — evidence lanes capture the desktop
   and mobile variants of one outcome in a single run; it carries no UA,
-  network or CPU override. `type` accepts only
+  network or CPU override. Like the CLI `emulate` command, a `viewport` step
+  requires `privileged`, and `scenario validate` reports it. `type` accepts only
   `{selector, secret_ref, clear, mode}` and prevalidates the environment
   reference. `mode` defaults to `insert_text`; `key_events` emits a trusted
   key sequence for each printable ASCII character so segmented controls can

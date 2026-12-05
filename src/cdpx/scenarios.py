@@ -66,6 +66,17 @@ STEP_ACTIONS = {
     "viewport",
 }
 STEP_KEYS = STEP_ACTIONS | {"label", "capture"}
+#: Browser-free authority classification used by ``scenario validate``. It
+#: mirrors ``policy.action_authority`` for the materialized actions so the
+#: static plan never under-reports what ``scenario run`` will require.
+STEP_AUTHORITY = {
+    "click": "interaction",
+    "type": "interaction",
+    "frame_type": "interaction",
+    "key": "interaction",
+    "eval": "privileged",
+    "viewport": "privileged",
+}
 ASSERTIONS = {"no_console_errors", "network_errors_max", "text_contains"}
 ARTIFACTS = {"screenshot", "console", "network", "profiler", "vitals"}
 MAX_WAIT_MS = 60_000
@@ -591,11 +602,7 @@ def validation_result(scenario: Scenario) -> dict[str, Any]:
     secret_refs: set[str] = set()
     steps = []
     for step in scenario.steps:
-        candidate = "observation"
-        if step.verb in {"click", "type", "frame_type", "key"}:
-            candidate = "interaction"
-        elif step.verb == "eval":
-            candidate = "privileged"
+        candidate = STEP_AUTHORITY.get(step.verb, "observation")
         if rank[candidate] > rank[authority]:
             authority = candidate
         if step.verb in {"type", "frame_type"} and isinstance(step.value, dict):
