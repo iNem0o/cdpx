@@ -3,6 +3,15 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 cdpx uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- A scheduled, advisory CI job (`Maintenance / Chromium pin freshness`)
+  warns when the Chromium pinned in the Dockerfile lags behind the live
+  Debian Bookworm security suite for amd64 or arm64. It never fails and is
+  not part of the required pull request gate.
+
 ## [0.4.0] — 2026-12-05
 
 ### Added

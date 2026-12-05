@@ -102,6 +102,43 @@ jobs:
       - name: Validate POSIX launcher behavior
         run: sh tests/test_launcher.sh
 
+  chromium-pin:
+    # Advisory only, never part of PR Gate / Required: the image build keeps
+    # working from snapshot.debian.org, this job only says when the pin lags.
+    name: Maintenance / Chromium pin freshness
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # A failure here (runner outage, timeout) must never turn the scheduled
+    # run red; unreadable indexes are reported as warnings by the step.
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the pin with the live bookworm-security suite
+        shell: bash
+        run: |
+          set +e
+          pinned="$(sed -n 's/^ARG CHROMIUM_VERSION=//p' Dockerfile)"
+          for arch in amd64 arm64; do
+            index="https://deb.debian.org/debian-security/dists/bookworm-security/main/binary-$arch/Packages.xz"
+            current="$(curl -fsSL --retry 3 --max-time 60 "$index" | xz -dc 2>/dev/null \
+              | awk '$1 == "Package:" {name = $2} name == "chromium" && $1 == "Version:" {print $2}' \
+              | sort -V | tail -n 1)"
+            if [ -z "$current" ]; then
+              echo "::warning title=Chromium pin::could not read chromium from the $arch bookworm-security index"
+              echo "- $arch: bookworm-security index unreadable" >> "$GITHUB_STEP_SUMMARY"
+            elif [ "$current" != "$pinned" ]; then
+              echo "::warning title=Chromium pin::bookworm-security publishes chromium $current for $arch; the Dockerfile pins $pinned (see docs/DEVELOPMENT.md#pinned-chromium)"
+              echo "- $arch: pinned \`$pinned\`, current \`$current\`" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "$arch: chromium $pinned is current"
+            fi
+          done
+          exit 0
+
   candidate:
     name: Candidate / ${{ matrix.arch }}
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
