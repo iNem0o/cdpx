@@ -1814,7 +1814,7 @@ def test_cockpit_run_view_lists_commands_timeline_and_casts(page, cockpit_report
     proves=["CLI surface and validation matrix render from the embedded payload."],
 )
 def test_cockpit_cli_and_validation_views(page, cockpit_report, evidence_case):
-    """The CLI view lists the 33 real subcommands with their feature
+    """The CLI view lists the 34 real subcommands with their feature
     attachment, and the Validation view renders the capability matrix,
     coverage by module, risks and accepted unknowns."""
     client, _base = page
@@ -1831,10 +1831,10 @@ def test_cockpit_cli_and_validation_views(page, cockpit_report, evidence_case):
         " body: document.querySelector('#app tbody').textContent,"
         " mapped: !!document.querySelector('#app tbody a[href=\"#/features/demo-checkout\"]')})",
     )
-    #: the CLI contract (33 real subcommands, extracted from the real
+    #: the CLI contract (34 real subcommands, extracted from the real
     #: binary's help) is visible as-is in the cockpit
-    assert cli_view["rows"] == 33
-    assert "33 cdpx subcommands" in cli_view["intro"]
+    assert cli_view["rows"] == 34
+    assert "34 cdpx subcommands" in cli_view["intro"]
     assert "cdpx goto" in cli_view["body"] and "cdpx tabs" in cli_view["body"]
     #: each entrypoint shows its attachment: link to the feature when it
     #: exists, explicit mention otherwise
@@ -3867,6 +3867,50 @@ def test_screencast_records_acknowledged_frames_real(page, tmp_path, evidence_ca
     assert first.read_bytes().startswith(b"\xff\xd8")
     c.settle(0.3)
     assert len(list((writer.run_dir / "motion").glob("frame-*"))) == manifest["frame_count"]
+
+
+@pytest.mark.scenario(
+    feature="dom-interaction",
+    journey="submit-form",
+    scenario_id="dom-interaction.scroll-into-view-real",
+    proves=["Real Chrome reveals a card instantly and scrolls a panel independently."],
+)
+def test_scroll_cli_reveals_card_and_scrolls_container_real(cli_page, evidence_case):
+    """In real Chrome, `cdpx scroll` brings a card below the fold into view
+    instantly despite a page-level `scroll-behavior: smooth`, the page
+    observes the scroll (IntersectionObserver, scroll listener), and a
+    scrollable panel moves by a delta and to its bottom while the window
+    stays put."""
+    manifest, path, base = cli_page
+    session = (manifest, path)
+    cli_json(session, "goto", f"{base}/scroll.html")
+    revealed = cli_json(session, "scroll", "--selector", "#card")
+    #: start alignment puts the card top at the viewport top, read
+    #: synchronously: no smooth animation is left running
+    assert revealed["mode"] == "into_view" and revealed["moved"] is True
+    assert revealed["y"] == 2000 and revealed["rect"]["y"] == 0
+    assert revealed["in_viewport"] is True
+    cli_json(session, "wait", "body[data-card=seen][data-scrolled=yes]")
+    attach_cli_screenshot(evidence_case, session, "card-in-view")
+
+    centered = cli_json(session, "scroll", "--selector", "#card", "--block", "center")
+    rect = centered["rect"]
+    viewport_height = cli_json(session, "eval", "window.innerHeight")["value"]
+    assert abs(rect["y"] + rect["height"] / 2 - viewport_height / 2) <= 1
+
+    panel = cli_json(session, "scroll", "--by", "0,300", "--container", "#panel")
+    assert panel["container"] == "#panel" and panel["y"] == 300 and panel["max_y"] > 300
+    bottom = cli_json(session, "scroll", "--to", "bottom", "--container", "#panel")
+    assert bottom["y"] == bottom["max_y"] == panel["max_y"]
+    page_offset = cli_json(session, "eval", "window.scrollY")["value"]
+    assert abs(page_offset - centered["y"]) <= 1
+
+    top = cli_json(session, "scroll", "--to", "top")
+    assert top["y"] == 0 and top["moved"] is True
+    still = cli_json(session, "scroll", "--by=0,-50")
+    assert still["y"] == 0 and still["moved"] is False
+    end = cli_json(session, "scroll", "--to", "bottom")
+    assert end["y"] == end["max_y"] > 2000
 
 
 def test_wait_hidden_then_hover_real(page):

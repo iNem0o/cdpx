@@ -219,6 +219,71 @@
         "capture": {"$ref": "#/$defs/capture"}
       }
     },
+    "scrollOffset": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "x": {"type": "number", "minimum": -1000000, "maximum": 1000000, "default": 0},
+        "y": {"type": "number", "minimum": -1000000, "maximum": 1000000, "default": 0}
+      }
+    },
+    "scrollPosition": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "x": {"type": "number", "minimum": 0, "maximum": 1000000, "default": 0},
+        "y": {"type": "number", "minimum": 0, "maximum": 1000000, "default": 0}
+      }
+    },
+    "scrollStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scroll"],
+      "properties": {
+        "scroll": {
+          "description": "Scroll an element into view (selector string or {selector, block}), or the page or a scrollable container by a delta or to a position; instant, requires interaction authority.",
+          "oneOf": [
+            {"type": "string", "minLength": 1},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["selector"],
+              "properties": {
+                "selector": {"type": "string", "minLength": 1},
+                "block": {"enum": ["start", "center", "end", "nearest"], "default": "start"}
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["by"],
+              "properties": {
+                "by": {"$ref": "#/$defs/scrollOffset"},
+                "container": {"type": "string", "minLength": 1}
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["to"],
+              "properties": {
+                "to": {
+                  "oneOf": [
+                    {"enum": ["top", "bottom"]},
+                    {"$ref": "#/$defs/scrollPosition"}
+                  ]
+                },
+                "container": {"type": "string", "minLength": 1}
+              }
+            }
+          ]
+        },
+        "label": {"$ref": "#/$defs/label"},
+        "capture": {"$ref": "#/$defs/capture"}
+      }
+    },
     "clickStep": {
       "type": "object",
       "additionalProperties": false,
@@ -498,6 +563,7 @@
         {"$ref": "#/$defs/waitHiddenStep"},
         {"$ref": "#/$defs/clickStep"},
         {"$ref": "#/$defs/hoverStep"},
+        {"$ref": "#/$defs/scrollStep"},
         {"$ref": "#/$defs/typeStep"},
         {"$ref": "#/$defs/frameTypeStep"},
         {"$ref": "#/$defs/keyStep"},

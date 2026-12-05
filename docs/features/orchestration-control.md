@@ -261,7 +261,10 @@ Command-specific options:
 - `action` (after `--`): composed action executed under emulation —
   `goto <url>`, `wait <selector>`, `click <selector>`,
   `type <selector> <text> [--clear] [--key-events]`, `key <key>`, `eval <js>`,
-  `hover <selector>`, `wait <selector> --hidden`.
+  `hover <selector>`, `wait <selector> --hidden`,
+  `scroll --selector <css> [--block B]`,
+  `scroll --by <x,y> [--container <css>]`,
+  `scroll --to <x,y|top|bottom> [--container <css>]`.
 
 ```bash
 cdpx emulate mobile -- goto http://demo.test/
@@ -474,7 +477,7 @@ Supported executable schema (`cdpx.scenario/v1`):
   every document is a privileged capability, so either key requires
   `privileged`; `scenario validate` reports it with the clock and the script
   hashes.
-- Steps: `goto`, `wait_visible`, `wait_hidden`, `click`, `hover`, `type`,
+- Steps: `goto`, `wait_visible`, `wait_hidden`, `click`, `hover`, `scroll`, `type`,
   `frame_type`, `key`, `eval`,
   `wait_text`, `wait_ms`, `viewport`, `hide`, `mask`, `disable_animations`,
   `screencast_start`, `screencast_stop`. `wait_ms` is a 0..60000 integer and must fit the
@@ -483,7 +486,11 @@ Supported executable schema (`cdpx.scenario/v1`):
   scenario `--timeout`. `wait_hidden` is its inverse (the first match is
   absent, detached, hidden or has an empty box) with the same deadline, for
   spinners and overlays. `hover` moves the trusted pointer over an element
-  like `cdpx hover` and requires `interaction`. `viewport` is `desktop` or `mobile` and applies that
+  like `cdpx hover` and requires `interaction`. `scroll` mirrors `cdpx scroll`
+  and requires `interaction`: a selector string (`scroll: "#card"`) or
+  `{selector, block}` brings an element into view, `{by: {x, y}, container}`
+  scrolls by a delta and `{to: {x, y} | top | bottom, container}` to a
+  position; `x`/`y` default to 0. `viewport` is `desktop` or `mobile` and applies that
   profile's device metrics (desktop 1440x900 scale factor 1, mobile 390x844
   scale factor 3) from that step onward — evidence lanes capture the desktop
   and mobile variants of one outcome in a single run; it carries no UA,
@@ -779,8 +786,8 @@ runs, console, network and profiler collected by `cdpx scenario run`.
   `frame_type` can focus and type into a single-field cross-origin iframe but
   cannot read or clear its contents.
 - Record/replay executes real actions but the action language remains
-  deliberately compact (goto, wait [--hidden], click, hover, type, key,
-  eval, viewport) — it is not a
+  deliberately compact (goto, wait [--hidden], click, hover, scroll, type,
+  key, eval, viewport) — it is not a
   full browser macro language.
 - Replay compares recorded results outside volatile fields; an identical
   result alone does not guarantee the expected business effect. Add an

@@ -302,6 +302,20 @@ class MockCDP:
                     }
                 )
                 return {"result": {"type": "str", "value": value}}, None, events
+            if "__cdpx_scroll" in expr:
+                # Default page: an 800x600 viewport over a 2600px document,
+                # scrolled from the top to 1200px; an element target lands
+                # at the viewport top.
+                value = json.dumps(
+                    {
+                        "found": True,
+                        "before": {"x": 0, "y": 0, "max_x": 0, "max_y": 2000},
+                        "after": {"x": 0, "y": 1200, "max_x": 0, "max_y": 2000},
+                        "rect": {"x": 10, "y": 0, "width": 300, "height": 200},
+                        "viewport": {"width": 800, "height": 600},
+                    }
+                )
+                return {"result": {"type": "str", "value": value}}, None, events
             if "__cdpx_rgaa_environment" in expr:
                 value = json.dumps(
                     {

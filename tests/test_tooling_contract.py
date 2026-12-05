@@ -227,6 +227,7 @@ SCENARIO_STEP_EXAMPLES: dict[str, dict] = {
     "wait_hidden": {"wait_hidden": ".sw-loader"},
     "click": {"click": "#buy"},
     "hover": {"hover": ".sw-help-text"},
+    "scroll": {"scroll": {"selector": "#card", "block": "center"}},
     "type": {"type": {"selector": "#password", "secret_ref": "CONTRACT_SECRET"}},
     "frame_type": {
         "frame_type": {
