@@ -3,6 +3,14 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 cdpx uses semantic versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Runtime and development images now pin Chromium 156.0.8078.129 from Debian
+  Bookworm security after the previous pinned package (152.0.7977.82) left
+  the repository, which broke every image build.
+
 ## [0.3.1] — 2026-09-12
 
 ### Fixed
