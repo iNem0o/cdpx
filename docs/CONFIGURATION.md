@@ -1,7 +1,9 @@
 # Workspace configuration
 
 `cdpx.yaml` is an optional, strict project configuration. The launcher finds
-the Git worktree root (or the current directory outside Git), validates the
+the Git worktree root (or the current directory outside Git, or the directory
+given by `cdpx --workspace DIR` / `CDPX_WORKSPACE`, see
+[INTEGRATION.md](INTEGRATION.md#choosing-the-workspace)), validates the
 file inside the pinned cdpx image and creates one persistent runtime for that
 worktree. Unknown keys, unsafe mounts and invalid values fail with exit 2.
 

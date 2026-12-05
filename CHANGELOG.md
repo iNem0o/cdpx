@@ -60,6 +60,12 @@ cdpx uses semantic versioning.
   `hover` and `wait_hidden` steps. Existing `cdpx.record/v2` journals are
   unchanged and still replay.
 
+- The launcher accepts a leading `--workspace DIR` (or `CDPX_WORKSPACE`
+  on the host) to choose the workspace instead of the Git root, e.g. a
+  sub-project of a monorepo. The directory is canonicalized, must contain
+  the current directory and cannot be `/`; invalid values exit 2. Without
+  either, discovery is unchanged.
+
 ### Changed
 
 - Registered-secret redaction is now exact-value. A secret of 16 characters

@@ -25,7 +25,20 @@ canonical_directory() {
 }
 
 workspace_root() {
-    if command -v git >/dev/null 2>&1 && git rev-parse --show-toplevel >/dev/null 2>&1; then
+    # An explicit workspace (--workspace DIR, else CDPX_WORKSPACE) replaces
+    # the Git/current-directory discovery. It is canonicalized and must
+    # contain the current directory, which becomes the in-container workdir.
+    if [ -n "$WORKSPACE_OVERRIDE" ]; then
+        [ -d "$WORKSPACE_OVERRIDE" ] || usage_error "workspace is not a directory: $WORKSPACE_OVERRIDE"
+        explicit=$(canonical_directory "$WORKSPACE_OVERRIDE") ||
+            usage_error "workspace is not accessible: $WORKSPACE_OVERRIDE"
+        [ "$explicit" != "/" ] || usage_error "workspace cannot be the filesystem root"
+        case "$(pwd -P)/" in
+            "$explicit"/*) ;;
+            *) usage_error "current directory is outside the workspace: $explicit" ;;
+        esac
+        printf '%s\n' "$explicit"
+    elif command -v git >/dev/null 2>&1 && git rev-parse --show-toplevel >/dev/null 2>&1; then
         canonical_directory "$(git rev-parse --show-toplevel)"
     else
         pwd -P
@@ -348,6 +361,20 @@ update_launcher() {
         "$temporary"
     fi
 }
+
+WORKSPACE_OVERRIDE=${CDPX_WORKSPACE:-}
+case "${1:-}" in
+    --workspace)
+        { [ "$#" -ge 2 ] && [ -n "$2" ]; } || usage_error "usage: cdpx --workspace DIR <command> ..."
+        WORKSPACE_OVERRIDE=$2
+        shift 2
+        ;;
+    --workspace=*)
+        WORKSPACE_OVERRIDE=${1#--workspace=}
+        [ -n "$WORKSPACE_OVERRIDE" ] || usage_error "usage: cdpx --workspace DIR <command> ..."
+        shift
+        ;;
+esac
 
 docker_ready
 WORKSPACE=$(workspace_root)
