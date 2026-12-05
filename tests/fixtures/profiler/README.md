@@ -5,9 +5,9 @@ These files freeze meaningful profiler panel structures parsed by
 server does not expose fake profiler endpoints and these files never attest
 runtime compatibility.
 
-The Symfony structures are adapted from the real reference application under
-`tests/symfony-app/`, currently locked to WebProfilerBundle 7.4.14 and
-exercised by `./dev check`. They keep the
+The Symfony structures were adapted from WebProfilerBundle 7.4.14 markup of
+the real reference application under `tests/symfony-app/`, which is now
+locked to WebProfilerBundle 8.1.12 and exercised by `./dev check`. They keep the
 meaningful markers while removing interface CSS and JavaScript: `metric`
 blocks, `tab-title` tabs, pool and HTTP-client badges, mixed
 `<th>key</th><td>value</td>` rows, `sf-dump` blocks, response status spans

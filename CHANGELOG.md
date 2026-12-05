@@ -77,6 +77,12 @@ cdpx uses semantic versioning.
   quoted values, `key=value` pairs, path segments, URL components and free
   text keep being masked. Bearer/JWT, header, cookie and URL rules are
   unchanged.
+- Runtime and development images now pin Chromium 156.0.8078.129 from Debian
+  Bookworm security after the previous pinned package (152.0.7977.82) left
+  the repository, which broke every image build.
+- The Symfony reference application behind the Symfony runtime gate now runs
+  Symfony 8.1 with DoctrineBundle 3 on PHP 8.4+, instead of a mix of Symfony
+  7.4 and 8.x components.
 
 ### Fixed
 
