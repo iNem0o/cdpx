@@ -374,3 +374,24 @@ def test_capture_preparation_schema_matches_the_parser():
         except scenarios.ScenarioUsageError:
             parsed = False
         assert parsed is valid, step
+
+
+def test_published_scenario_context_matches_the_parser(tmp_path):
+    from cdpx import scenarios
+
+    schema = json.loads(Path("schemas/scenario-v1.json").read_text(encoding="utf-8"))
+    context = schema["properties"]["context"]
+    assert set(context["properties"]) == scenarios.CONTEXT_KEYS
+    validator = _scenario_schema_validator()
+    document = _example_scenario({"goto": "/"})
+    document["context"].update(
+        {
+            "clock": {"frozen_at": "2026-03-01T08:30:00Z", "timezone": "Europe/Paris"},
+            "init_scripts": ["scripts/seed.js"],
+        }
+    )
+    assert validator.is_valid(document)
+    for bad in ({"clock": {}}, {"init_scripts": ["/abs.js"]}, {"init_scripts": []}):
+        candidate = _example_scenario({"goto": "/"})
+        candidate["context"].update(bad)
+        assert not validator.is_valid(candidate), bad

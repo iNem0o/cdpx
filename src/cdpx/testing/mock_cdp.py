@@ -509,6 +509,7 @@ class MockCDP:
             "Emulation.setDeviceMetricsOverride",
             "Emulation.setUserAgentOverride",
             "Emulation.setCPUThrottlingRate",
+            "Emulation.setTimezoneOverride",
             "Network.emulateNetworkConditions",
             "Page.removeScriptToEvaluateOnNewDocument",
             "Profiler.enable",

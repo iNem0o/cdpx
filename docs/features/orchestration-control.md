@@ -448,6 +448,31 @@ Supported executable schema (`cdpx.scenario/v1`):
   They wrap every `goto` and trusted `click`, require `privileged`, clean up
   Fetch after each action, and aggregate bounded hits plus matched/effective
   counts in the result.
+- `context.clock`: optional `{frozen_at, timezone}` for deterministic
+  captures. `frozen_at` is an ISO 8601 instant with an explicit offset
+  (`2026-03-01T09:30:00+01:00` or `...Z`): every journey document then sees
+  `new Date()`, `Date()` and `Date.now()` return that instant, so relative
+  labels such as "11 minutes ago" render identically on every run. Dates built
+  from explicit arguments, `Date.parse`, timers and `performance.now()` are
+  untouched. `timezone` is an IANA identifier applied through
+  `Emulation.setTimezoneOverride`.
+- `context.init_scripts`: optional list of at most 10 UTF-8 script files
+  (1,000,000 bytes each) run before the page's own scripts in every journey
+  document, in declared order — to stub `Math.random`, seed feature flags or
+  silence a greeting rotation. Paths follow the `include` rules: relative to
+  the scenario file, static, confined to the scenario root. Each script is a
+  composition dependency (`kind: "init_script"`) with its SHA-256, so it is
+  part of the scenario digest; outputs carry the path and hash, never the
+  source.
+
+  Both use `Page.addScriptToEvaluateOnNewDocument`, registered before the
+  first step and removed before the run reports, even after a failure. They
+  apply from the next document onward (start the journey with a `goto`) and
+  belong to the scenario's CDP connection: there is no session-wide init
+  script, because every CLI command opens its own connection. Running code in
+  every document is a privileged capability, so either key requires
+  `privileged`; `scenario validate` reports it with the clock and the script
+  hashes.
 - Steps: `goto`, `wait_visible`, `click`, `type`, `frame_type`, `key`, `eval`,
   `wait_text`, `wait_ms`, `viewport`, `hide`, `mask`, `disable_animations`. `wait_ms` is a 0..60000 integer and must fit the
   per-step scenario `--timeout`. `wait_visible` requires an element that is attached,
@@ -567,6 +592,11 @@ artifacts:
 Documentation crops at one checkpoint, after removing volatile UI:
 
 ```yaml
+context:
+  base_url: "${SHOP_URL:-http://shop.localhost}"
+  clock: {frozen_at: "2026-03-01T09:30:00+01:00", timezone: Europe/Paris}
+  init_scripts: [support/stable-random.js]
+steps:
   - hide: [".sw-notification-center", ".sw-admin-menu__user-name"]
   - mask: {selectors: [".sw-avatar"], color: "#E0E0E0"}
   - disable_animations: true

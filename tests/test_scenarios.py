@@ -3129,3 +3129,190 @@ steps:
     assert mock.commands_for("Page.navigate") == []
     assert main(["scenario", "validate", str(scenario)]) == 0
     assert json.loads(capsys.readouterr().out)["required_authority"] == "privileged"
+
+
+def _write_clock_scenario(tmp_path, extra_context: str = "") -> Path:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "seed.js").write_text(
+        "window.__cdpxSeed = 42; /* init-script-canary-8812 */\n", encoding="utf-8"
+    )
+    entrypoint = tmp_path / "scenario.yml"
+    entrypoint.write_text(
+        f"""
+schema: cdpx.scenario/v1
+name: frozen_docs
+context:
+  base_url: http://shop.test
+  clock:
+    frozen_at: "2026-03-01T09:30:00+01:00"
+    timezone: Europe/Paris
+  init_scripts: [scripts/seed.js]{extra_context}
+steps:
+  - goto: /admin
+""",
+        encoding="utf-8",
+    )
+    return entrypoint
+
+
+def test_frozen_clock_and_init_scripts_wrap_every_document(mock, tmp_path):
+    """The clock and init scripts are registered before the first navigation,
+    in declared order, and removed before the run reports; outputs carry the
+    script path and SHA-256, never its source."""
+    entrypoint = _write_clock_scenario(tmp_path)
+    scenario = scenarios.load(entrypoint, root=tmp_path)
+
+    assert scenario.clock is not None and scenario.clock.epoch_ms == 1772353800000
+    assert [dependency.kind for dependency in scenario.composition.dependencies] == [
+        "scenario",
+        "init_script",
+    ]
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path / "evidence", settle=0, context=orchestration()
+        )
+
+    assert result["verdict"] == "pass", result["findings"]
+    methods = [method for _target, method, _params in mock.commands]
+    first_navigation = methods.index("Page.navigate")
+    registrations = [
+        index
+        for index, method in enumerate(methods)
+        if method == "Page.addScriptToEvaluateOnNewDocument"
+    ]
+    assert len(registrations) == 2 and max(registrations) < first_navigation
+    assert methods.index("Emulation.setTimezoneOverride") < first_navigation
+    assert mock.commands_for("Emulation.setTimezoneOverride") == [{"timezoneId": "Europe/Paris"}]
+    sources = [p["source"] for p in mock.commands_for("Page.addScriptToEvaluateOnNewDocument")]
+    assert "const frozen = 1772353800000;" in sources[0]
+    assert "init-script-canary-8812" in sources[1]
+    removals = mock.commands_for("Page.removeScriptToEvaluateOnNewDocument")
+    removed = [params["identifier"] for params in removals]
+    assert sorted(removed) == ["SCRIPT-1", "SCRIPT-2"] and mock.new_document_scripts == {}
+    assert result["clock"] == {"frozen_at": "2026-03-01T09:30:00+01:00", "timezone": "Europe/Paris"}
+    assert result["init_scripts"][0]["path"] == "scripts/seed.js"
+    assert len(result["init_scripts"][0]["sha256"]) == 64
+    assert "init-script-canary-8812" not in json.dumps(result)
+    assert scan_canaries(result["evidence_dir"], ["init-script-canary-8812"]) == []
+
+
+def test_init_script_registrations_are_removed_when_a_step_fails(mock, tmp_path):
+    entrypoint = _write_clock_scenario(tmp_path)
+    mock.fail_on("Page.navigate")
+    scenario = scenarios.load(entrypoint, root=tmp_path)
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path / "evidence", settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "fail"
+    assert mock.new_document_scripts == {}
+
+
+def test_scenario_validate_reports_clock_scripts_and_privileged(tmp_path, capsys):
+    entrypoint = _write_clock_scenario(tmp_path)
+    assert main(["scenario", "validate", str(entrypoint)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["required_authority"] == "privileged"
+    assert result["clock"]["timezone"] == "Europe/Paris"
+    assert result["init_scripts"][0]["path"] == "scripts/seed.js"
+    assert result["dependencies"][1]["kind"] == "init_script"
+    assert "init-script-canary-8812" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    ("context", "message"),
+    [
+        ({"clock": {}}, "frozen_at and/or timezone"),
+        ({"clock": {"frozen_at": "2026-03-01T09:30:00"}}, "explicit offset"),
+        ({"clock": {"frozen_at": "yesterday"}}, "ISO 8601"),
+        ({"clock": {"timezone": "Paris; drop"}}, "IANA"),
+        ({"clock": {"speed": 2}}, "unknown field"),
+        ({"init_scripts": ["seed.js"]}, "requires the scenario compiler"),
+    ],
+)
+def test_parse_rejects_invalid_clock_and_raw_init_scripts(context, message):
+    with pytest.raises(scenarios.ScenarioUsageError, match=message):
+        scenarios.parse(
+            {
+                "name": "bad_clock",
+                "context": {"base_url": "http://shop.test", **context},
+                "steps": [{"goto": "/"}],
+            }
+        )
+
+
+def test_yaml_timestamp_frozen_at_is_accepted(tmp_path):
+    entrypoint = tmp_path / "scenario.yml"
+    entrypoint.write_text(
+        """
+name: yaml_timestamp
+context:
+  base_url: http://shop.test
+  clock: {frozen_at: 2026-03-01T08:30:00Z}
+steps:
+  - goto: /
+""",
+        encoding="utf-8",
+    )
+    assert scenarios.load(entrypoint, root=tmp_path).clock.epoch_ms == 1772353800000
+
+
+@pytest.mark.parametrize(
+    ("paths", "message"),
+    [
+        ("[/etc/passwd]", "absolute init script forbidden"),
+        ("[../outside.js]", "escapes scenario root"),
+        ("['scripts/*.js']", "glob init script forbidden"),
+        ("[https://cdn.test/a.js]", "remote init script forbidden"),
+        ("[missing.js]", "unreadable init script"),
+        ("[empty.js]", "init script is empty"),
+        ("[seed.js, seed.js]", "same script twice"),
+        ("[]", "non-empty list"),
+    ],
+)
+def test_compiler_confines_init_scripts(tmp_path, paths, message):
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "outside.js").write_text("1", encoding="utf-8")
+    (root / "seed.js").write_text("1", encoding="utf-8")
+    (root / "empty.js").write_text("  \n", encoding="utf-8")
+    entrypoint = root / "scenario.yml"
+    entrypoint.write_text(
+        f"name: confined\ncontext:\n  base_url: http://shop.test\n  init_scripts: {paths}\n"
+        "steps:\n  - goto: /\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(scenarios.ScenarioUsageError, match=message):
+        scenarios.load(entrypoint, root=root)
+
+
+def test_compiler_bounds_init_script_size(tmp_path, monkeypatch):
+    monkeypatch.setattr(scenario_compiler, "MAX_INIT_SCRIPT_BYTES", 8)
+    (tmp_path / "big.js").write_text("x" * 9, encoding="utf-8")
+    entrypoint = tmp_path / "scenario.yml"
+    entrypoint.write_text(
+        "name: big\ncontext:\n  base_url: http://shop.test\n  init_scripts: [big.js]\n"
+        "steps:\n  - goto: /\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(scenarios.ScenarioUsageError, match="exceeds 8 bytes"):
+        scenarios.load(entrypoint, root=tmp_path)
+
+
+def test_document_preparation_requires_privileged_before_cdp(mock, cli_manifest, capsys, tmp_path):
+    import dataclasses
+
+    from cdpx.session import write_manifest
+
+    mock.cli_manifest = dataclasses.replace(cli_manifest, authority="interaction")
+    mock.cli_manifest_path = write_manifest(mock.cli_manifest)
+    entrypoint = tmp_path / "scenario.yml"
+    entrypoint.write_text(
+        "name: clock\ncontext:\n  base_url: http://shop.test\n"
+        "  clock: {frozen_at: '2026-03-01T08:30:00Z'}\nsteps:\n  - goto: /\n",
+        encoding="utf-8",
+    )
+    code, _, err = run_cli(mock, capsys, "scenario", "run", str(entrypoint))
+    assert code == 1 and "requires privileged" in err
+    assert mock.commands_for("Page.addScriptToEvaluateOnNewDocument") == []
+    assert mock.commands_for("Page.navigate") == []

@@ -281,6 +281,7 @@ def preflight_scenario(args: CommandInvocation, prepared: scenarios.PreparedScen
     if (
         scenario_spec.emulation
         or scenario_spec.intercept_rules
+        or scenario_spec.document_preparation
         or scenarios.has_capture(scenario_spec.artifacts, "profiler")
         or any(scenarios.has_capture(step.capture, "profiler") for step in scenario_spec.steps)
     ):

@@ -20,6 +20,12 @@
   <div class="toast">Saved</div>
   <div id="spinner"></div>
   <div id="avatar">JD</div>
+  <p id="rendered-at"></p>
+  <p id="seed"></p>
   <div id="spacer"></div>
+  <script>
+    document.getElementById("rendered-at").textContent = new Date().toISOString();
+    document.getElementById("seed").textContent = String(window.__cdpxSeed);
+  </script>
 </body>
 </html>

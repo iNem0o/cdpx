@@ -3780,6 +3780,57 @@ def test_capture_preparation_hides_masks_and_settles_real(page, tmp_path, eviden
         evidence_case.attach_screenshot(shot, "prepared-capture")
 
 
+def test_declarative_scenario_freezes_clock_and_runs_init_script_real(page, tmp_path):
+    """In real Chrome the frozen clock and the init script run before the
+    page's own inline script, Dates built from arguments still work, and
+    the registrations no longer apply once the run has returned."""
+    c, base = page
+    (tmp_path / "seed.js").write_text("window.__cdpxSeed = 42;\n", encoding="utf-8")
+    (tmp_path / "scenario.yml").write_text(
+        f"""
+name: frozen_clock_real
+context:
+  base_url: {base}
+  clock: {{frozen_at: "2026-03-01T08:30:00Z", timezone: Asia/Tokyo}}
+  init_scripts: [seed.js]
+steps:
+  - goto: /capture.html
+assertions:
+  - text_contains: ["#rendered-at", "2026-03-01T08:30:00.000Z"]
+  - text_contains: ["#seed", "42"]
+""",
+        encoding="utf-8",
+    )
+    scenario = scenarios.load(tmp_path / "scenario.yml", root=tmp_path)
+    result = scenarios.run(
+        c,
+        scenario,
+        evidence_root=tmp_path / "evidence",
+        context=OrchestrationContext.from_origins("http://127.0.0.1:*"),
+        settle=0,
+    )
+    assert result["verdict"] == "pass", result["findings"]
+    probe = json.loads(
+        js.evaluate(
+            c,
+            "JSON.stringify({now: Date.now(), call: typeof Date(), year: new Date(2020, 0, 1)"
+            ".getFullYear(), inst: new Date() instanceof Date, parsed: Date.parse("
+            "'2000-01-01T00:00:00Z'), tz: Intl.DateTimeFormat().resolvedOptions().timeZone})",
+        )
+    )
+    assert probe == {
+        "now": 1772353800000,
+        "call": "string",
+        "year": 2020,
+        "inst": True,
+        "parsed": 946684800000,
+        "tz": "Asia/Tokyo",
+    }
+    nav.navigate(c, f"{base}/capture.html")
+    assert js.evaluate(c, "Date.now()") != 1772353800000
+    assert js.evaluate(c, "String(window.__cdpxSeed)") == "undefined"
+
+
 def test_json_endpoint_reachable_from_page(page):
     """The fixture server is reachable from the page's context: a real
     same-origin fetch succeeds and returns the expected JSON."""

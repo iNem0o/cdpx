@@ -22,6 +22,16 @@ cdpx uses semantic versioning.
   matches, and `disable_animations` settles running animations and zeroes
   CSS animation/transition timings. They run a closed, data-only template
   and require `privileged` authority, like `eval` and emulation.
+- Scenario `context.clock` (`frozen_at` with an explicit offset,
+  `timezone`) freezes `new Date()`, `Date()` and `Date.now()` in every
+  journey document and overrides the time zone; `context.init_scripts`
+  runs up to 10 workspace-confined UTF-8 files before page scripts. Both are
+  registered through `Page.addScriptToEvaluateOnNewDocument` before the
+  first step, removed before the run reports, and require `privileged`.
+  Init scripts are composition dependencies with the new
+  `kind: "init_script"`, so they enter the scenario digest;
+  `scenario validate` reports `clock` and `init_scripts` (path and SHA-256
+  only).
 
 ### Fixed
 

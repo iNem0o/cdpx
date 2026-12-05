@@ -93,6 +93,9 @@ MAX_WAIT_MS = 60_000
 MAX_INTERCEPTION_HITS = 200
 PROFILER_RESOURCE_TYPES = {"document", "xhr", "fetch"}
 _HTTP_METHOD_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
+MAX_INIT_SCRIPTS = 10
+MAX_INIT_SCRIPT_BYTES = 1_000_000
+CONTEXT_KEYS = {"base_url", "emulation", "intercept", "clock", "init_scripts"}
 SCENARIO_SCHEMA = "cdpx.scenario/v1"
 FRAGMENT_SCHEMA = "cdpx.scenario-fragment/v1"
 VALIDATION_SCHEMA = "cdpx.scenario-validation/v1"
@@ -141,10 +144,40 @@ class StepSource:
 class ScenarioDependency:
     path: str
     sha256: str
-    kind: Literal["scenario", "fragment"]
+    kind: Literal["scenario", "fragment", "init_script"]
 
     def as_dict(self) -> dict[str, str]:
         return {"path": self.path, "sha256": self.sha256, "kind": self.kind}
+
+
+@dataclass(frozen=True)
+class InitScript:
+    """A workspace-local script run before page scripts of every document.
+
+    Only the logical path and SHA-256 ever reach outputs; the source stays in
+    memory for ``Page.addScriptToEvaluateOnNewDocument``.
+    """
+
+    path: str
+    sha256: str
+    source: str = field(repr=False)
+
+    def as_dict(self) -> dict[str, str]:
+        return {"path": self.path, "sha256": self.sha256}
+
+
+@dataclass(frozen=True)
+class ClockSpec:
+    frozen_at: str | None = None
+    epoch_ms: int | None = None
+    timezone: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            key: value
+            for key, value in (("frozen_at", self.frozen_at), ("timezone", self.timezone))
+            if value is not None
+        }
 
 
 @dataclass(frozen=True)
@@ -222,6 +255,13 @@ class Scenario:
     assertions: list[dict[str, Any]]
     artifacts: list[CaptureSpec]
     composition: ScenarioComposition | None = None
+    clock: ClockSpec | None = None
+    init_scripts: tuple[InitScript, ...] = ()
+
+    @property
+    def document_preparation(self) -> bool:
+        """Whether the run alters every document before its own scripts run."""
+        return self.clock is not None or bool(self.init_scripts)
 
 
 @dataclass(frozen=True)
@@ -276,6 +316,8 @@ class ScenarioRun:
     #: Origin policy and reproduction conditions embedded in vitals artifacts.
     allowed_origins: tuple[str, ...] = ()
     measurement_environment: dict[str, Any] | None = None
+    clock: dict[str, Any] | None = None
+    init_scripts: list[dict[str, str]] = field(default_factory=list)
 
     def finding(
         self,
@@ -306,6 +348,10 @@ class ScenarioRun:
         }
         if self.composition is not None:
             result["composition"] = self.composition.as_dict()
+        if self.clock is not None:
+            result["clock"] = self.clock
+        if self.init_scripts:
+            result["init_scripts"] = self.init_scripts
         if self.interception_rules:
             result["interception"] = {
                 "rules": list(self.interception_rules),
@@ -575,6 +621,7 @@ def parse(
     step_sources: list[StepSource] | None = None,
     composition: ScenarioComposition | None = None,
     environ: Mapping[str, str] | None = None,
+    init_scripts: tuple[InitScript, ...] = (),
 ) -> Scenario:
     where = f"{source}: " if source else ""
     if not isinstance(raw, dict):
@@ -585,7 +632,12 @@ def parse(
         raise ScenarioUsageError(f"{where}unexpected scenario schema: {schema}")
     name = _required_str(raw, "name", where)
     context = _required_dict(raw, "context", where)
-    _unknown(context, {"base_url", "emulation", "intercept"}, f"{where}context.")
+    _unknown(context, CONTEXT_KEYS, f"{where}context.")
+    if "init_scripts" in context and not init_scripts:
+        # Paths are resolved, confined and hashed by the scenario compiler;
+        # a raw mapping cannot smuggle script source past that boundary.
+        raise ScenarioUsageError(f"{where}context.init_scripts requires the scenario compiler")
+    clock = _parse_clock(context["clock"], where) if "clock" in context else None
     raw_base_url = _required_str(context, "base_url", f"{where}context.")
     if environ is None:
         environ = os.environ
@@ -616,7 +668,46 @@ def parse(
         assertions=assertions,
         artifacts=artifacts,
         composition=composition,
+        clock=clock,
+        init_scripts=init_scripts,
     )
+
+
+def _parse_clock(value: Any, where: str) -> ClockSpec:
+    field = f"{where}context.clock"
+    if not isinstance(value, dict) or not value:
+        raise ScenarioUsageError(f"{field} must be an object with frozen_at and/or timezone")
+    _unknown(value, {"frozen_at", "timezone"}, f"{field}.")
+    frozen_at = value.get("frozen_at")
+    epoch_ms = None
+    if "frozen_at" in value:
+        if isinstance(frozen_at, datetime):
+            # YAML turns unquoted timestamps into datetime objects.
+            moment = frozen_at
+            frozen_at = frozen_at.isoformat()
+        elif isinstance(frozen_at, str) and frozen_at:
+            try:
+                moment = datetime.fromisoformat(frozen_at)
+            except ValueError as error:
+                raise ScenarioUsageError(
+                    f"{field}.frozen_at must be an ISO 8601 date-time"
+                ) from error
+        else:
+            raise ScenarioUsageError(f"{field}.frozen_at must be an ISO 8601 date-time")
+        if moment.tzinfo is None or moment.utcoffset() is None:
+            raise ScenarioUsageError(f"{field}.frozen_at requires an explicit offset (Z or +01:00)")
+        epoch_ms = round(moment.timestamp() * 1000)
+        try:
+            emulation.frozen_clock_source(epoch_ms)
+        except ValueError as error:
+            raise ScenarioUsageError(f"{field}.frozen_at: {error}") from error
+    timezone = value.get("timezone")
+    if "timezone" in value:
+        try:
+            emulation.validate_timezone(timezone)
+        except ValueError as error:
+            raise ScenarioUsageError(f"{field}.timezone: {error}") from error
+    return ClockSpec(frozen_at=frozen_at, epoch_ms=epoch_ms, timezone=timezone)
 
 
 def operation_authority(operation: ScenarioOperation) -> str:
@@ -657,6 +748,7 @@ def validation_result(scenario: Scenario) -> dict[str, Any]:
     if (
         scenario.emulation
         or scenario.intercept_rules
+        or scenario.document_preparation
         or has_capture(scenario.artifacts, "profiler")
         or any(has_capture(step.capture, "profiler") for step in scenario.steps)
     ):
@@ -670,6 +762,10 @@ def validation_result(scenario: Scenario) -> dict[str, Any]:
         "step_count": len(scenario.steps),
         "steps": steps,
     }
+    if scenario.clock is not None:
+        result["clock"] = scenario.clock.as_dict()
+    if scenario.init_scripts:
+        result["init_scripts"] = [script.as_dict() for script in scenario.init_scripts]
     if scenario.composition is not None:
         result.update(
             {
@@ -726,8 +822,13 @@ def run(
         emulation.emulate(client, scenario_spec.emulation)
     run_state.allowed_origins = tuple(allowed_origins)
     run_state.measurement_environment = _vitals_measurement_environment(scenario_spec)
+    document_scripts: list[str] = []
 
     try:
+        # Document-start preparation is registered before the first step so
+        # every journey document sees the frozen clock and the declared init
+        # scripts before its own scripts; registrations are removed below.
+        _prepare_documents(client, scenario_spec, document_scripts)
         try:
             # Baseline document binding: a first-step click that navigates
             # must be detectable against the document the scenario started on.
@@ -792,6 +893,12 @@ def run(
     finally:
         if run_state.vitals_handle:
             diagnostics.release_vitals_collector(client, run_state.vitals_handle)
+        for identifier in reversed(document_scripts):
+            emulation.remove_document_script(client, identifier)
+    if scenario_spec.clock is not None:
+        run_state.clock = scenario_spec.clock.as_dict()
+    if scenario_spec.init_scripts:
+        run_state.init_scripts = [script.as_dict() for script in scenario_spec.init_scripts]
     result = redact_tree(run_state.as_dict(), context=redaction)
     writer.write_json(
         "scenario-result.json",
@@ -800,6 +907,22 @@ def run(
         upload_allowed=False,
     )
     return result
+
+
+def _prepare_documents(
+    client: CDPClient,
+    scenario: Scenario,
+    registered: list[str],
+) -> None:
+    clock = scenario.clock
+    if clock is not None and clock.timezone is not None:
+        emulation.set_timezone(client, clock.timezone)
+    if clock is not None and clock.epoch_ms is not None:
+        registered.append(
+            emulation.add_document_script(client, emulation.frozen_clock_source(clock.epoch_ms))
+        )
+    for script in scenario.init_scripts:
+        registered.append(emulation.add_document_script(client, script.source))
 
 
 def _execute_scenario_operation(
