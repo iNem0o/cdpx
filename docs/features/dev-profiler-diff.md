@@ -296,8 +296,10 @@ Gotchas and error cases:
   messenger...) outputs `{"available": false}` — this is not an error. A
   panel that is present but has unexpected markup outputs
   `{"available": true, "parse_error": ...}`: parsing never raises.
-- Parsing is coupled to the WebProfilerBundle 7.x HTML markup (metric
-  label/value blocks, tables). A major Symfony version can move it: the
+- Parsing is coupled to the WebProfilerBundle HTML markup (metric
+  label/value blocks, tables), exercised at runtime against 8.1 by the
+  Symfony gate and 7.4 by the Shopware gate. A major Symfony version can
+  move it: the
   committed fixtures (`tests/fixtures/profiler/`) pin the contract and
   their README documents the re-capture.
 - Durations (`*_ms`) are indicative only; only assert counts, classes,
