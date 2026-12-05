@@ -20,6 +20,7 @@ from cdpx.action_model import (
     GotoAction,
     HoverAction,
     KeyAction,
+    ScrollAction,
     TypeAction,
     ViewportAction,
     WaitAction,
@@ -146,6 +147,7 @@ COMMAND_SEMANTICS = {
     "frame": _fixed(Authority.OBSERVATION),
     "click": _fixed(Authority.INTERACTION),
     "hover": _fixed(Authority.INTERACTION),
+    "scroll": _fixed(Authority.INTERACTION),
     "type": _fixed(Authority.INTERACTION),
     "key": _fixed(Authority.INTERACTION),
     "eval": _fixed(Authority.PRIVILEGED),
@@ -225,6 +227,7 @@ _ACTION_TYPES = (
     KeyAction,
     EvalAction,
     ViewportAction,
+    ScrollAction,
 )
 
 
@@ -232,6 +235,11 @@ def action_authority(action: BrowserAction) -> Authority:
     if isinstance(action, GotoAction | WaitAction):
         return Authority.OBSERVATION
     if isinstance(action, ClickAction | HoverAction | TypeAction | KeyAction):
+        return Authority.INTERACTION
+    if isinstance(action, ScrollAction):
+        # Scrolling reads no secret but the page observes it: scroll
+        # handlers, lazy loading, infinite lists and intersection observers
+        # run as they do for a user, so it is an interaction, not a read.
         return Authority.INTERACTION
     if isinstance(action, EvalAction | ViewportAction):
         # A viewport override resizes the window: resize handlers fire, lazy

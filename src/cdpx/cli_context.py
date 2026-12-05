@@ -38,6 +38,10 @@ class CommandOptions:
     wait: NavigationWait = "load"
     selector: str | None = None
     hidden: bool = False
+    block: str | None = None
+    scroll_by: tuple[float, float] | None = None
+    scroll_to: tuple[float, float] | str | None = None
+    container: str | None = None
     expression: str | None = None
     expression_file: str | None = None
     expression_stdin: bool = False
@@ -108,6 +112,10 @@ class CommandOptions:
             wait=_navigation_wait(values.get("wait", "load")),
             selector=cast(str | None, values.get("selector")),
             hidden=bool(values.get("hidden", False)),
+            block=cast(str | None, values.get("block")),
+            scroll_by=cast(tuple[float, float] | None, values.get("scroll_by")),
+            scroll_to=cast(tuple[float, float] | str | None, values.get("scroll_to")),
+            container=cast(str | None, values.get("container")),
             expression=cast(str | None, values.get("expression")),
             expression_file=cast(str | None, values.get("expression_file")),
             expression_stdin=bool(values.get("expression_stdin", False)),

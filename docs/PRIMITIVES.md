@@ -52,6 +52,7 @@ cdpx --timeout 5 wait "#offcanvas-cart"
 | `cdpx eval <js>\|--file probe.js\|--stdin [--await]` | root primitive: everything else | file/stdin avoid shell quoting; output retains only source kind and SHA-256, never a copy of the script |
 | `cdpx click <selector>` | click via the Input domain (trusted) | requires attached, visible, enabled, stable, a non-zero box, and a center hit-test |
 | `cdpx hover <selector>` | trusted pointer over an element: `:hover`, menus, tooltips | same actionability as `click` except `enabled` (a tooltip may explain a disabled control); one `mouseMoved`, no press |
+| `cdpx scroll --selector CSS [--block B]` / `--by X,Y` / `--to X,Y\|top\|bottom [--container CSS]` | reveal an element or move the page or a panel before a capture | one closed `instant` scroll template, data-only selectors and offsets; reports position, bounds, `moved`; `interaction` |
 | `cdpx type <selector> --secret-env NAME [--clear] [--key-events]` | fill a field from an environment reference | defaults to IME-safe `Input.insertText`; `--key-events` emits one trusted key sequence per printable ASCII character for segmented controls and rechecks the allowed origin between events |
 | `cdpx key <key>` | validation, clearing, keyboard navigation | Enter/Space, Backspace/Delete, Tab/Escape, Home/End, PageUp/PageDown, and arrows; unambiguous casing aliases such as `PAGEDOWN` normalize to the canonical name |
 

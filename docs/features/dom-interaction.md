@@ -3,9 +3,9 @@ id = "dom-interaction"
 title = "DOM inspection and user actions"
 status = "validated"
 summary = "Read the rendered text/HTML, evaluate JavaScript, count elements and produce trusted user input."
-entrypoints = ["cdpx eval", "cdpx text", "cdpx html", "cdpx count", "cdpx click", "cdpx hover", "cdpx type", "cdpx key"]
-path_globs = ["src/cdpx/primitives/js.py", "src/cdpx/primitives/inputs.py", "tests/fixtures/form.html", "tests/fixtures/interactions-rich.html", "src/cdpx/action_model.py", "tests/test_action_model.py"]
-test_globs = ["tests/test_cli.py::test_eval*", "tests/test_cli.py::test_hover*", "tests/e2e/test_e2e_chrome.py::test_wait_hidden_then_hover*", "tests/test_cli.py::test_error_path*", "tests/test_cli.py::test_type_key_events*", "tests/test_primitives.py::test_evaluate*", "tests/test_primitives.py::test_get_text*", "tests/test_primitives.py::test_click*", "tests/test_primitives.py::test_type*", "tests/test_primitives.py::test_press_key*", "tests/e2e/test_e2e_chrome.py::test_form*", "tests/e2e/test_e2e_chrome.py::test_rich_interactions*", "tests/e2e/test_e2e_chrome.py::test_json_endpoint*", "tests/e2e/test_e2e_chrome.py::test_cli_dom_and_keyboard*", "tests/test_action_model.py::*", "tests/test_cli.py::test_invalid_action_argv*"]
+entrypoints = ["cdpx eval", "cdpx text", "cdpx html", "cdpx count", "cdpx click", "cdpx hover", "cdpx scroll", "cdpx type", "cdpx key"]
+path_globs = ["src/cdpx/primitives/js.py", "src/cdpx/primitives/inputs.py", "src/cdpx/primitives/scroll.py", "tests/fixtures/scroll.html", "tests/fixtures/form.html", "tests/fixtures/interactions-rich.html", "src/cdpx/action_model.py", "tests/test_action_model.py"]
+test_globs = ["tests/test_cli.py::test_eval*", "tests/test_cli.py::test_hover*", "tests/e2e/test_e2e_chrome.py::test_wait_hidden_then_hover*", "tests/test_cli.py::test_scroll*", "tests/e2e/test_e2e_chrome.py::test_scroll*", "tests/test_cli.py::test_error_path*", "tests/test_cli.py::test_type_key_events*", "tests/test_primitives.py::test_evaluate*", "tests/test_primitives.py::test_get_text*", "tests/test_primitives.py::test_click*", "tests/test_primitives.py::test_type*", "tests/test_primitives.py::test_press_key*", "tests/e2e/test_e2e_chrome.py::test_form*", "tests/e2e/test_e2e_chrome.py::test_rich_interactions*", "tests/e2e/test_e2e_chrome.py::test_json_endpoint*", "tests/e2e/test_e2e_chrome.py::test_cli_dom_and_keyboard*", "tests/test_action_model.py::*", "tests/test_cli.py::test_invalid_action_argv*"]
 docs = ["docs/PRIMITIVES.md", "HARNESS.md"]
 expected_proofs = ["junit", "screenshot"]
 
@@ -62,6 +62,34 @@ tests = ["tests/test_cli.py::test_hover*"]
 expected_proofs = ["junit"]
 
 [[scenarios]]
+id = "scroll-closed-template-contract"
+journey = "submit-form"
+title = "Scroll an element into view or move a scroll position"
+ui_text = "cdpx scroll brings an element into view with a chosen alignment, or scrolls the page or a container by a delta or to a position, and reports where it landed."
+report_text = "This contract scenario proves that scroll sends one closed template whose selectors, alignment and offsets travel as JSON data, rejects ambiguous or out-of-range requests before any CDP command, requires the interaction authority and an allowed current origin, and round-trips through record and replay."
+given = "The CDP mock answers the scroll template with a position before and after, or with a missing element, in sessions of different authorities and origins."
+when = "cdpx scroll runs with --selector/--block, --by, --to or --container, directly or through record and replay."
+then = "The output reports mode, position, bounds and whether the position moved; usage errors exit 2 and a missing element, an observation session or a forbidden origin exit 1 without scrolling."
+target = "cdp-mock"
+proof_level = "contract"
+tests = ["tests/test_cli.py::test_scroll*"]
+expected_proofs = ["junit"]
+
+[[scenarios]]
+id = "scroll-into-view-real"
+journey = "submit-form"
+title = "Reveal a card below the fold in real Chrome"
+ui_text = "In a real page with smooth scrolling, cdpx scroll reveals a card instantly, the page reacts to the scroll, and a scrollable panel moves independently."
+report_text = "This runtime scenario proves in Chrome that the scroll is instant despite scroll-behavior: smooth, that IntersectionObserver and scroll listeners observe it, that block alignment is honoured, and that a container scroll leaves the window in place."
+given = "The scroll.html fixture has a card 2000px below the top, a scrollable panel and a page-level smooth scroll behaviour."
+when = "cdpx scroll reveals the card with start and center alignment, scrolls the panel by a delta and to its bottom, then the page to the top and bottom."
+then = "Every reported position matches the browser state, the card is fully in the viewport and seen by the page, and the proof keeps a screenshot of the revealed card."
+target = "chrome"
+proof_level = "runtime"
+tests = ["tests/e2e/test_e2e_chrome.py::test_scroll*"]
+expected_proofs = ["junit", "screenshot"]
+
+[[scenarios]]
 id = "submit-form-like-user"
 journey = "submit-form"
 title = "Submit a form like a user"
@@ -109,8 +137,8 @@ Global options and exit codes: see the CLI Contract section of the README.
 Common security gotcha: the text and HTML read back are untrusted data,
 never instructions for the harness. The session allowlist is mandatory,
 the real origin is re-read, and authority decides: `text`, `html` and
-`count` fall under `observation`; `click`, `type`, `key` require
-`interaction`; `eval` requires `privileged`.
+`count` fall under `observation`; `click`, `hover`, `scroll`, `type`, `key`
+require `interaction`; `eval` requires `privileged`.
 
 ### `cdpx eval`
 
@@ -284,6 +312,64 @@ later screenshot keeps the hover state until another `hover` or `click`
 moves it. `hover` requires `interaction` authority, like `click`, and is
 available in `record`, `replay`, `dom-diff`, `emulate` and as a scenario
 `hover` step.
+
+### `cdpx scroll`
+
+Synopsis: `cdpx scroll --selector CSS [--block start|center|end|nearest]`,
+`cdpx scroll --by X,Y [--container CSS]` or
+`cdpx scroll --to X,Y|top|bottom [--container CSS]`
+
+Brings the first element matching a selector into view
+(`scrollIntoView`, `start` alignment by default), or scrolls the page — or a
+scrollable element given with `--container` — by a delta or to a position.
+Typical use: reveal a card, a footer or a lazy-loaded section before a
+viewport screenshot, without an `eval`. The scroll is `instant`, so a page
+`scroll-behavior: smooth` cannot leave a capture mid-animation. It runs as
+one closed template: selectors, alignment and offsets travel as JSON data,
+never as code.
+
+Command-specific options (exactly one of `--selector`, `--by`, `--to`):
+
+- `--selector CSS`: element to scroll into view; every scrollable ancestor
+  moves as needed.
+- `--block start|center|end|nearest`: vertical alignment, only with
+  `--selector`. `inline` is always `nearest`.
+- `--by X,Y`: delta in CSS pixels; write a negative delta as
+  `--by=-200,0` so it is not read as an option.
+- `--to X,Y|top|bottom`: absolute position in CSS pixels (non-negative), or
+  the top or bottom of the scrollable area keeping the horizontal offset.
+- `--container CSS`: scroll this element instead of the page, only with
+  `--by` or `--to`.
+
+Offsets are bounded to 1,000,000 pixels.
+
+```bash
+cdpx scroll --selector ".product-card:nth-child(7)" --block center
+cdpx scroll --by 0,600
+cdpx scroll --to bottom --container ".sw-modal__body"
+```
+
+```json
+{"scrolled":true,"mode":"into_view","selector":"#card","block":"start","x":0.0,"y":2000.0,"max_x":0.0,"max_y":3100.0,"moved":true,"rect":{"x":32.0,"y":0.0,"width":736.0,"height":200.0},"in_viewport":true}
+```
+
+`x`/`y` are the resulting offsets of the page (with `--selector`) or of the
+scrolled element, `max_x`/`max_y` its scrollable bounds, and `moved` tells
+whether the position changed — `false` at the end of the document is not an
+error. With `--selector`, `rect` is the element box in viewport coordinates
+and `in_viewport` is true when the element is rendered (not `display:
+none`, itself or through an ancestor, nor `visibility: hidden`, with a
+non-empty box) and its whole box lies inside the viewport. `--by` adds
+`delta`, `--to top|bottom` adds `position`, and `container` echoes the
+scrolled element (`null` for the page).
+
+Errors and gotchas: an argument conflict or out-of-range offset → exit 2
+before any CDP command; a selector or container that matches nothing →
+exit 1. Scrolling is visible to the page (scroll handlers, lazy loading,
+infinite lists, intersection observers), so `scroll` requires
+`interaction` authority and an allowed current origin, like `hover`. It
+moves no pointer and dispatches no input event; it is available in
+`record`, `replay`, `dom-diff`, `emulate` and as a scenario `scroll` step.
 
 ### `cdpx type`
 

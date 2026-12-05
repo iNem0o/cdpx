@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture: scroll</title>
+  <style>
+    /* A page-level smooth behaviour must not leave a capture mid-scroll. */
+    html { scroll-behavior: smooth; }
+    body { margin: 0; font-family: sans-serif; }
+    .spacer { height: 2000px; background: linear-gradient(#f5f5f5, #dde7f5); }
+    #card { height: 200px; margin: 0 32px; background: #1e6e4e; color: #fff; }
+    #panel { width: 300px; height: 120px; overflow: auto; border: 1px solid #999; }
+    #panel .content { height: 1000px; width: 300px; }
+    .tail { height: 1500px; }
+  </style>
+</head>
+<body>
+  <div class="spacer"></div>
+  <div id="card">Card revealed by cdpx scroll</div>
+  <div id="collapsed" style="display: none"><div id="nested">Never rendered</div></div>
+  <div id="ghost" style="visibility: hidden; height: 40px">Laid out, not painted</div>
+  <div class="tail">
+    <div id="panel"><div class="content">Scrollable panel</div></div>
+  </div>
+  <script>
+    // Lazy content reacts to the scroll like it does for a user.
+    new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) document.body.dataset.card = "seen";
+    }).observe(document.getElementById("card"));
+    window.addEventListener("scroll", () => { document.body.dataset.scrolled = "yes"; });
+  </script>
+</body>
+</html>

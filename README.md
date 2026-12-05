@@ -135,7 +135,7 @@ examples.
 | Area | Commands |
 | --- | --- |
 | Target and navigation | `cdpx tabs`, `cdpx version`, `cdpx goto`, `cdpx wait` |
-| DOM and input | `cdpx eval`, `cdpx text`, `cdpx html`, `cdpx count`, `cdpx click`, `cdpx hover`, `cdpx type`, `cdpx key` |
+| DOM and input | `cdpx eval`, `cdpx text`, `cdpx html`, `cdpx count`, `cdpx click`, `cdpx hover`, `cdpx scroll`, `cdpx type`, `cdpx key` |
 | Capture and observation | `cdpx screenshot`, `cdpx pdf`, `cdpx console`, `cdpx network`, `cdpx metrics` |
 | State | `cdpx cookies`, `cdpx storage` |
 | Audits | `cdpx seo`, `cdpx vitals`, `cdpx a11y`, `cdpx coverage`, `cdpx rgaa` |

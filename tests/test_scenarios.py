@@ -3637,6 +3637,74 @@ def test_weak_secret_never_leaks_nor_corrupts_evidence_paths(mock, tmp_path, mon
     assert "shopware" not in stored.replace("shopware-rag-poc", "")
 
 
+def test_scenario_scroll_step_forms_run_as_interaction(mock, tmp_path):
+    """scroll accepts a selector string and the selector, by and to object
+    forms; each runs the closed scroll template and the journey requires
+    interaction authority."""
+    scenario = scenarios.parse(
+        {
+            "name": "reveal-card",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"goto": "/product"},
+                {"scroll": "#card"},
+                {"scroll": {"selector": "#card", "block": "center"}, "capture": ["screenshot"]},
+                {"scroll": {"by": {"y": -200}, "container": "#panel"}},
+                {"scroll": {"to": "top"}},
+                {"scroll": {"to": {"x": 0, "y": 600}}},
+            ],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "pass", result["findings"]
+    scrolls = [step["result"] for step in result["steps"][1:]]
+    assert [item["mode"] for item in scrolls] == ["into_view", "into_view", "by", "to", "to"]
+    assert scrolls[1]["block"] == "center" and scrolls[2]["container"] == "#panel"
+    assert scrolls[2]["delta"] == {"x": 0.0, "y": -200.0}
+    assert scrolls[3]["position"] == "top"
+    templates = [
+        params["expression"]
+        for params in mock.commands_for("Runtime.evaluate")
+        if "__cdpx_scroll" in params["expression"]
+    ]
+    assert len(templates) == 5
+    assert mock.commands_for("Input.dispatchMouseEvent") == []
+    assert scenarios.validation_result(scenario)["required_authority"] == "interaction"
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("", "non-empty"),
+        (42, "selector string or an object"),
+        ({}, "exactly one of selector, by or to"),
+        ({"selector": "#a", "by": {"y": 1}}, "exactly one"),
+        ({"selector": "#a", "block": "top"}, "block must be one of"),
+        ({"selector": "#a", "container": "#p"}, "container applies"),
+        ({"by": {}}, "x and/or y"),
+        ({"by": {"y": "100"}}, "must be numbers"),
+        ({"by": {"z": 1}}, "unknown field"),
+        ({"to": "middle"}, "x,y or one of"),
+        ({"to": {"y": -1}}, "non-negative"),
+        ({"to": 5}, "top, bottom or an object"),
+        ({"selector": 5}, "selector must be a string"),
+        ({"selector": "#a", "smooth": True}, "unknown field"),
+    ],
+)
+def test_scenario_scroll_step_rejects_invalid_specs(value, message):
+    with pytest.raises(scenarios.ScenarioUsageError, match=message):
+        scenarios.parse(
+            {
+                "name": "bad-scroll",
+                "context": {"base_url": "http://shop.test"},
+                "steps": [{"scroll": value}],
+            }
+        )
+
+
 def test_scenario_hover_and_wait_hidden_steps(mock, tmp_path):
     """hover is a trusted interaction step; wait_hidden waits for a spinner
     or overlay to go away within the scenario timeout."""

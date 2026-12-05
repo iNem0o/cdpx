@@ -9,6 +9,12 @@ from pathlib import Path
 from typing import Any, cast
 
 from cdpx import discovery, scenarios, session
+from cdpx.action_model import (
+    SCROLL_BLOCKS,
+    SCROLL_POSITIONS,
+    parse_scroll_pair,
+    scroll_action,
+)
 from cdpx.client import CDPClient
 from cdpx.commands.shared import (
     assert_session_current as _assert_session_current,
@@ -34,6 +40,7 @@ from cdpx.policy import (
     assert_url_allowed,
 )
 from cdpx.primitives import inputs, js, nav
+from cdpx.primitives import scroll as scrolling
 
 MAX_EVAL_SOURCE_BYTES = 1_000_000
 
@@ -193,6 +200,42 @@ def cmd_hover(args) -> None:
         _out(args, result)
 
 
+def _scroll_by_argument(value: str) -> tuple[float, float]:
+    try:
+        return parse_scroll_pair(value, signed=True)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def _scroll_to_argument(value: str) -> tuple[float, float] | str:
+    if value in SCROLL_POSITIONS:
+        return value
+    try:
+        return parse_scroll_pair(value, signed=False)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            f"{error} (or one of: {', '.join(SCROLL_POSITIONS)})"
+        ) from error
+
+
+def cmd_scroll(args) -> None:
+    options = args.options
+    try:
+        action = scroll_action(
+            selector=options.selector,
+            block=options.block,
+            by=options.scroll_by,
+            to=options.scroll_to,
+            container=options.container,
+        )
+    except ValueError as error:
+        raise scenarios.ScenarioUsageError(str(error)) from error
+    with _client(args) as c:
+        result = scrolling.scroll(c, action, timeout=options.timeout)
+        _assert_session_current(args, c)
+        _out(args, result)
+
+
 def cmd_type(args) -> None:
     text = _resolve_sensitive_value(
         args,
@@ -278,6 +321,45 @@ def register_commands(
     parser = sub.add_parser("hover", help="move the trusted pointer over an element")
     parser.add_argument("selector")
     parser.set_defaults(func=cmd_hover)
+
+    parser = sub.add_parser(
+        "scroll",
+        help="scroll an element into view, or the page or a container by/to a position",
+    )
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument(
+        "--selector",
+        default=None,
+        help="scroll the first element matching this CSS selector into view",
+    )
+    target.add_argument(
+        "--by",
+        dest="scroll_by",
+        type=_scroll_by_argument,
+        default=None,
+        metavar="X,Y",
+        help="scroll by CSS pixels (negative values: --by=-200,0)",
+    )
+    target.add_argument(
+        "--to",
+        dest="scroll_to",
+        type=_scroll_to_argument,
+        default=None,
+        metavar="X,Y|top|bottom",
+        help="scroll to a position in CSS pixels, or to the top or bottom",
+    )
+    parser.add_argument(
+        "--block",
+        choices=SCROLL_BLOCKS,
+        default=None,
+        help="vertical alignment for --selector (default: start)",
+    )
+    parser.add_argument(
+        "--container",
+        default=None,
+        help="scroll this element instead of the page with --by or --to",
+    )
+    parser.set_defaults(func=cmd_scroll)
 
     parser = sub.add_parser("type", help="type text into a field")
     parser.add_argument("selector")

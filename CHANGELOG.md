@@ -7,6 +7,22 @@ cdpx uses semantic versioning.
 
 ### Added
 
+- `cdpx scroll` brings an element into view
+  (`--selector CSS [--block start|center|end|nearest]`) or scrolls the page,
+  or a scrollable element given with `--container`, by a delta
+  (`--by X,Y`) or to a position (`--to X,Y|top|bottom`). The scroll is
+  instant, so a page-level `scroll-behavior: smooth` cannot leave a capture
+  mid-animation, and runs as one closed template whose selectors and
+  offsets are JSON data. The output reports the resulting offsets, the
+  scrollable bounds and `moved`, plus the element box and `in_viewport`
+  for `--selector`. The page observes the scroll (handlers, lazy loading,
+  intersection observers), so it requires `interaction` authority, like
+  `hover`. It joins the composed action language, so `record`, `replay`,
+  `dom-diff` and `emulate` accept it, and scenarios gain an additive
+  `scroll` step (`scroll: "#card"`, `{selector, block}`,
+  `{by: {x, y}, container}` or `{to: {x, y} | top | bottom, container}`),
+  declared in the published schema. This replaces the `eval` that
+  documentation journeys needed to reveal a card before a capture.
 - A scheduled, advisory CI job (`Maintenance / Chromium pin freshness`)
   warns when the Chromium pinned in the Dockerfile lags behind the live
   Debian Bookworm security suite for amd64 or arm64. It never fails and is

@@ -19,13 +19,14 @@ from cdpx.action_model import (
     GotoAction,
     HoverAction,
     KeyAction,
+    ScrollAction,
     TypeAction,
     ViewportAction,
     WaitAction,
     parse_action,
 )
 from cdpx.client import CDPClient, CDPError, CDPTimeout, validate_time_budget
-from cdpx.primitives import emulation, inputs, js, nav
+from cdpx.primitives import emulation, inputs, js, nav, scroll
 
 
 def run_action_argv(client: CDPClient, argv: list[str], timeout: float = 30.0) -> dict:
@@ -51,6 +52,8 @@ def run_action(
         return inputs.click(client, action.selector)
     if isinstance(action, HoverAction):
         return inputs.hover(client, action.selector)
+    if isinstance(action, ScrollAction):
+        return scroll.scroll(client, action, timeout=timeout)
     if isinstance(action, TypeAction):
         timeout = validate_time_budget(timeout, "typed action timeout")
         deadline = time.monotonic() + timeout

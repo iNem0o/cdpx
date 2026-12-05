@@ -1392,6 +1392,183 @@ def test_hover_requires_interaction_authority(mock, cli_manifest, capsys):
     assert mock.commands_for("Input.dispatchMouseEvent") == []
 
 
+def _scroll_specs(mock) -> list[dict]:
+    specs = []
+    for params in mock.commands_for("Runtime.evaluate"):
+        expression = params["expression"]
+        if "__cdpx_scroll" in expression:
+            start = expression.index("const spec = ") + len("const spec = ")
+            specs.append(json.loads(expression[start : expression.index(";\n", start)]))
+    return specs
+
+
+def test_scroll_selector_into_view_reports_position(mock, capsys):
+    """scroll --selector runs one closed template with the selector and
+    block alignment as JSON data and reports the resulting position."""
+    code, out, err = run(mock, capsys, "scroll", "--selector", "#card", "--block", "center")
+    data = json.loads(out)
+    assert code == 0, err
+    assert data["scrolled"] is True and data["mode"] == "into_view"
+    assert data["selector"] == "#card" and data["block"] == "center"
+    assert (data["x"], data["y"], data["max_y"]) == (0.0, 1200.0, 2000.0)
+    assert data["moved"] is True and data["in_viewport"] is True
+    assert data["rect"] == {"x": 10.0, "y": 0.0, "width": 300.0, "height": 200.0}
+    assert data["_cdpx"]["content_trust"] == "untrusted"
+    assert _scroll_specs(mock) == [
+        {
+            "mode": "into_view",
+            "selector": "#card",
+            "block": "center",
+            "container": None,
+            "x": 0.0,
+            "y": 0.0,
+            "position": None,
+        }
+    ]
+    #: no trusted input is involved: scrolling never clicks or moves the pointer
+    assert mock.commands_for("Input.dispatchMouseEvent") == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["--by=-200,600"], {"mode": "by", "x": -200.0, "y": 600.0, "position": None}),
+        (["--to", "0,1200"], {"mode": "to", "x": 0.0, "y": 1200.0, "position": None}),
+        (["--to", "bottom"], {"mode": "to", "x": 0.0, "y": 0.0, "position": "bottom"}),
+        (
+            ["--to", "top", "--container", "#panel"],
+            {"mode": "to", "container": "#panel", "position": "top"},
+        ),
+    ],
+)
+def test_scroll_by_and_to_pass_numbers_as_data(mock, capsys, argv, expected):
+    code, out, err = run(mock, capsys, "scroll", *argv)
+    data = json.loads(out)
+    assert code == 0, err
+    assert data["mode"] == expected["mode"]
+    assert data["container"] == expected.get("container")
+    spec = _scroll_specs(mock)[0]
+    assert {key: spec[key] for key in expected} == expected
+    if expected["mode"] == "by":
+        assert data["delta"] == {"x": -200.0, "y": 600.0}
+    if expected["position"]:
+        assert data["position"] == expected["position"]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["--selector", "#a", "--by", "0,10"],
+        ["--by", "10"],
+        ["--by", "a,b"],
+        ["--to", "-1,0"],
+        ["--to", "middle"],
+        ["--by", "0,1e9"],
+        ["--by", "nan,0"],
+        ["--selector", "#a", "--block", "top"],
+        ["--selector", "#a", "--container", "#panel"],
+        ["--by", "0,10", "--block", "center"],
+    ],
+)
+def test_scroll_usage_errors_exit_2_without_cdp(mock, capsys, argv):
+    try:
+        code, _, _ = run(mock, capsys, "scroll", *argv)
+    except SystemExit as exit_error:
+        code = exit_error.code
+    assert code == 2
+    assert _scroll_specs(mock) == []
+
+
+def test_scroll_missing_element_exits_1(mock, capsys):
+    mock.on_eval("__cdpx_scroll", json.dumps({"found": False}))
+    code, _, err = run(mock, capsys, "scroll", "--selector", "#gone")
+    assert code == 1 and "selector not found: #gone" in err
+    code, _, err = run(mock, capsys, "scroll", "--by", "0,100", "--container", "#nope")
+    assert code == 1 and "selector not found: #nope" in err
+
+
+@pytest.mark.parametrize(
+    ("rendered", "rect"),
+    [
+        #: display:none (itself or an ancestor): an empty box at the origin
+        (False, {"x": 0, "y": 0, "width": 0, "height": 0}),
+        #: visibility:hidden keeps its box but renders nothing
+        (False, {"x": 10, "y": 0, "width": 300, "height": 200}),
+        #: an empty box is never visible, whatever the template says
+        (True, {"x": 0, "y": 0, "width": 0, "height": 0}),
+    ],
+)
+def test_scroll_never_reports_a_non_rendered_element_in_viewport(mock, capsys, rendered, rect):
+    position = {"x": 0, "y": 0, "max_x": 0, "max_y": 2000}
+    state = {
+        "found": True,
+        "before": position,
+        "after": position,
+        "rect": rect,
+        "rendered": rendered,
+        "viewport": {"width": 800, "height": 600},
+    }
+    mock.on_eval("__cdpx_scroll", json.dumps(state))
+    code, out, err = run(mock, capsys, "scroll", "--selector", "#hidden")
+    assert code == 0, err
+    assert json.loads(out)["in_viewport"] is False
+
+
+def test_scroll_reports_no_move_at_the_end_of_the_document(mock, capsys):
+    position = {"x": 0, "y": 2000, "max_x": 0, "max_y": 2000}
+    state = {"found": True, "before": position, "after": position}
+    mock.on_eval("__cdpx_scroll", json.dumps(state))
+    code, out, err = run(mock, capsys, "scroll", "--by", "0,500")
+    assert code == 0, err
+    assert json.loads(out)["moved"] is False
+
+
+def test_scroll_requires_interaction_authority(mock, cli_manifest, capsys):
+    import dataclasses
+
+    from cdpx.session import write_manifest
+
+    mock.cli_manifest = dataclasses.replace(cli_manifest, authority="observation")
+    mock.cli_manifest_path = write_manifest(mock.cli_manifest)
+    code, _, err = run(mock, capsys, "scroll", "--to", "bottom")
+    assert code == 1 and "requires interaction" in err
+    assert _scroll_specs(mock) == []
+
+
+def test_scroll_refuses_a_page_outside_the_allowed_origins(mock, capsys):
+    """The real origin is re-read: a page that left the allowlist is not
+    scrolled."""
+    mock.on_eval("window.location.href", "https://prod.example/")
+    code, _, err = run(mock, capsys, "scroll", "--to", "bottom")
+    assert code == 1 and "origin rejected" in err
+    assert _scroll_specs(mock) == []
+
+
+def test_scroll_record_and_replay_round_trip(mock, capsys, tmp_path):
+    """scroll joins the composed action grammar: journaled as plain argv,
+    replayed through the same parser."""
+    journal = tmp_path / "j.ndjson"
+    actions = [
+        ["scroll", "--selector", "#card", "--block", "end"],
+        ["scroll", "--by", "0,-120.5", "--container", "#panel"],
+        ["scroll", "--to", "top"],
+    ]
+    path = None
+    for action in actions:
+        code, out, err = run(mock, capsys, "record", "-o", str(journal), "--", *action)
+        assert code == 0, err
+        path = Path(json.loads(out)["path"])
+    assert path is not None
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [event["action"] for event in events] == actions
+    assert all(event["replayable"] for event in events)
+    code, out, err = run(mock, capsys, "replay", str(path))
+    assert code == 0, err
+    assert json.loads(out)["played"] == 3
+    assert len(_scroll_specs(mock)) == 6
+
+
 def test_wait_hidden_polls_until_no_rendered_match(mock, capsys):
     mock.on_eval("__cdpx_hidden", "visible", "visible", "absent")
     code, out, err = run(mock, capsys, "wait", ".sw-loader", "--hidden")

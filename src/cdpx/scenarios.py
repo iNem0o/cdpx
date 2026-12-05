@@ -25,8 +25,10 @@ from cdpx.action_model import (
     GotoAction,
     HoverAction,
     KeyAction,
+    ScrollAction,
     TypeAction,
     ViewportAction,
+    scroll_action,
 )
 from cdpx.artifacts import ArtifactClassification, ArtifactEntry, SecureArtifactWriter
 from cdpx.cdp_types import CDPEvent
@@ -62,6 +64,7 @@ STEP_ACTIONS = {
     "wait_hidden",
     "click",
     "hover",
+    "scroll",
     "type",
     "frame_type",
     "key",
@@ -83,6 +86,7 @@ STEP_KEYS = STEP_ACTIONS | {"label", "capture"}
 STEP_AUTHORITY = {
     "click": "interaction",
     "hover": "interaction",
+    "scroll": "interaction",
     "type": "interaction",
     "frame_type": "interaction",
     "key": "interaction",
@@ -1395,6 +1399,8 @@ def _validate_step_value(verb: str, value: Any, prefix: str) -> None:
             raise ScenarioUsageError(f"{prefix}{verb}: {error}") from error
     elif verb == "mask":
         _mask_spec(value, f"{prefix}{verb}")
+    elif verb == "scroll":
+        _scroll_spec(value, f"{prefix}{verb}")
     elif verb == "disable_animations":
         if value is not True:
             raise ScenarioUsageError(f"{prefix}{verb} must be true")
@@ -1549,6 +1555,46 @@ def _validate_screencast_sequence(steps: list[ScenarioStep], where: str) -> None
             active = None
 
 
+def _scroll_offset_spec(value: Any, field: str) -> tuple[Any, Any]:
+    if not isinstance(value, dict):
+        raise ScenarioUsageError(f"{field} must be an object with x and/or y")
+    _unknown(value, {"x", "y"}, f"{field}.")
+    if not value:
+        raise ScenarioUsageError(f"{field} must declare x and/or y")
+    return value.get("x", 0), value.get("y", 0)
+
+
+def _scroll_spec(value: Any, field: str) -> ScrollAction:
+    """A selector string, or one object form: ``{selector, block}``,
+    ``{by: {x, y}, container}`` or ``{to: {x, y}|top|bottom, container}``."""
+    if isinstance(value, str):
+        if not value:
+            raise ScenarioUsageError(f"{field} must be a non-empty string or an object")
+        return scroll_action(selector=value)
+    if not isinstance(value, dict):
+        raise ScenarioUsageError(f"{field} must be a selector string or an object")
+    _unknown(value, {"selector", "block", "by", "to", "container"}, f"{field}.")
+    by = _scroll_offset_spec(value["by"], f"{field}.by") if "by" in value else None
+    to = value.get("to")
+    if isinstance(to, dict):
+        to = _scroll_offset_spec(to, f"{field}.to")
+    elif to is not None and not isinstance(to, str):
+        raise ScenarioUsageError(f"{field}.to must be top, bottom or an object with x and/or y")
+    for key in ("selector", "block", "container"):
+        if key in value and not isinstance(value[key], str):
+            raise ScenarioUsageError(f"{field}.{key} must be a string")
+    try:
+        return scroll_action(
+            selector=value.get("selector"),
+            block=value.get("block"),
+            by=by,
+            to=to,
+            container=value.get("container"),
+        )
+    except ValueError as error:
+        raise ScenarioUsageError(f"{field}: {error}") from error
+
+
 def _mask_spec(value: Any, field: str) -> tuple[tuple[str, ...], str]:
     selectors: Any = value
     color = capture.DEFAULT_MASK_COLOR
@@ -1585,6 +1631,8 @@ def prepare(scenario: Scenario, context: OrchestrationContext) -> PreparedScenar
             operation = ScenarioOperation(step, wait_kind="hidden", selector=step.value)
         elif step.verb == "hover":
             operation = ScenarioOperation(step, action=HoverAction(step.value))
+        elif step.verb == "scroll":
+            operation = ScenarioOperation(step, action=_scroll_spec(step.value, step.label))
         elif step.verb == "wait_text":
             selector, expected = step.value
             operation = ScenarioOperation(

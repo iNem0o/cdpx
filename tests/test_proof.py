@@ -1407,11 +1407,12 @@ def test_render_html_size_stays_bounded():
     # their own. Current growth is the explicit vitals and RGAA proof record,
     # including adversarial DOM, cleanup/title/raw-attribute, focus, exact
     # document guards and spacing-cleanup qualification, then the documented
-    # capture, hover, wait --hidden and same-document navigation scenarios.
+    # capture, hover, wait --hidden and same-document navigation scenarios,
+    # and the scroll contract and runtime scenarios.
     assert len(mermaid) < 3_600_000
     assert len(xterm) < 320_000
-    assert shell_and_content < 860_000
-    assert len(html) < 4_740_000
+    assert shell_and_content < 880_000
+    assert len(html) < 4_760_000
 
 
 def test_cockpit_names_each_proof_kind_explicitly():
