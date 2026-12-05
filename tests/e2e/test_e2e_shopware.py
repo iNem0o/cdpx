@@ -129,7 +129,8 @@ def test_profiler_reads_real_shopware_connection_collector(runtime_session, evid
     assert result["response_headers"]["sw-currency-id"]
     assert runtime_identity["title"] == "cdpx Shopware profiler"
     assert runtime_identity["middlewares"].split(",") == [
-        "Shopware\\Core\\Profiling\\Doctrine\\ProfilingMiddleware"
+        "Shopware\\Core\\Profiling\\Doctrine\\ProfilingMiddleware",
+        "Shopware\\Core\\Framework\\Telemetry\\Doctrine\\QueryCountMiddleware",
     ]
     assert profile["engine"] == "symfony_web_profiler"
     assert profile["probed"] is True

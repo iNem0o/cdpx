@@ -5,6 +5,14 @@ cdpx uses semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- `profiler` returned `major: null` for every `shopware_feature_flags` row on
+  Shopware 6.7.16+, whose "Parent major" column shows a version such as
+  `v6.8.0.0` or `–` instead of a checkmark/x icon. `major` stays a boolean,
+  true when a parent major version is shown; the icon column of older
+  Shopware versions is still recognized.
+
 ### Changed
 
 - Runtime and development images now pin Chromium 156.0.8078.129 from Debian
@@ -16,9 +24,9 @@ cdpx uses semantic versioning.
 - The pinned Chromium is now resolved from a frozen snapshot.debian.org view
   of Debian Bookworm security, so the pinned Chromium packages remain
   available for image builds after Debian replaces them.
-- The Shopware reference application behind the Shopware runtime gate keeps
-  Shopware 6.7.13.1 but now locks patched Symfony 7.4 components and
-  phpseclib.
+- The Shopware reference application behind the Shopware runtime gate now
+  runs Shopware 6.7.16.2 with patched Symfony 7.4 components, phpseclib and
+  Twig, so `composer audit` reports no advisory.
 - Dependabot groups Symfony packages of the Symfony reference application and
   now also watches the Shopware reference application.
 

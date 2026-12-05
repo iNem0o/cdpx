@@ -53,7 +53,16 @@
       "collector": "feature_flag",
       "request": "/_profiler/<redacted>?panel=feature_flag",
       "source": "real Docker runtime gate and matching installed Twig template",
-      "normalization": "Two representative rows and the exact checkmark/x SVG references retained; profiler chrome removed."
+      "normalization": "Two representative rows and the exact checkmark/x SVG references retained; profiler chrome removed. Legacy layout: the Major column is an icon."
+    },
+    "shopware-feature-flags-parent-major.html": {
+      "target": "shopware",
+      "target_version": "6.7.16.2",
+      "web_profiler_bundle_version": "7.4.24",
+      "collector": "feature_flag",
+      "request": "/_profiler/<redacted>?panel=feature_flag",
+      "source": "real Docker runtime gate and matching installed Twig template",
+      "normalization": "Three real rows (no parent major, v6.8.0.0 parent major, deterministic cdpx flag) and their exact SVG markup retained; profiler chrome removed."
     },
     "shopware-cart.html": {
       "target": "shopware",

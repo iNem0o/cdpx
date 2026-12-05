@@ -433,6 +433,24 @@ def _semantic_tables(html: str) -> dict[str, list[dict[str, Any]]]:
     return parser.tables
 
 
+_NO_PARENT_MAJOR = frozenset({"", "\u2013", "\u2014", "-", "0", "false", "no"})
+
+
+def _feature_flag_major(cells: list[str], icons: list[bool | None]) -> bool | None:
+    """Return whether a feature flag belongs to a parent major version.
+
+    Shopware up to 6.7.15 renders a checkmark/x icon in the "Major" column.
+    Shopware 6.7.16 renders the parent major version as text ("v6.8.0.0") in
+    a "Parent major" column, or an en dash when there is none. Both formats
+    map to the same boolean so the output contract does not change.
+    """
+    if len(icons) > 1 and icons[1] is not None:
+        return icons[1]
+    if len(cells) > 1:
+        return cells[1].strip().lower() not in _NO_PARENT_MAJOR
+    return None
+
+
 def _parse_shopware_feature_flags(html: str) -> dict[str, Any]:
     rows = _semantic_tables(html).get("feature_flags", [])
     items: list[dict[str, Any]] = []
@@ -450,7 +468,7 @@ def _parse_shopware_feature_flags(html: str) -> dict[str, Any]:
                 "name": redact_text(cells[0]),
                 "active": is_active,
                 "default": icons[2] if len(icons) > 2 else None,
-                "major": icons[1] if len(icons) > 1 else None,
+                "major": _feature_flag_major(cells, icons),
                 "description": redact_text(cells[4]),
             }
         )
