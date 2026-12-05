@@ -16,6 +16,8 @@ cdpx uses semantic versioning.
 - The pinned Chromium is now resolved from a frozen snapshot.debian.org view
   of Debian Bookworm security, so image builds stay reproducible after Debian
   replaces the package.
+- Dependabot groups Symfony packages of the Symfony reference application and
+  now also watches the Shopware reference application.
 
 ## [0.3.1] — 2026-09-12
 
