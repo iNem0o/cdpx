@@ -215,6 +215,48 @@ def test_parse_shopware_feature_flags_uses_icons_and_redacts_text():
     assert "feature-description-secret" not in json.dumps(res)
 
 
+def test_parse_shopware_feature_flags_derives_major_from_parent_major_text():
+    res = profiler.parse_panel(
+        "shopware_feature_flags", 200, read("shopware-feature-flags-parent-major.html")
+    )
+
+    assert res["available"] is True
+    assert res["count"] == 3
+    assert res["active"] == 1
+    assert res["truncated"] is False
+    assert [
+        (item["name"], item["active"], item["default"], item["major"]) for item in res["list"]
+    ] == [
+        ("CDPX_E2E_FEATURE", True, False, False),
+        ("V6_8_0_0", False, False, False),
+        ("CACHE_REWORK", False, False, True),
+    ]
+    assert res["list"][0]["description"] == "Deterministic cdpx E2E feature flag"
+    assert res["list"][2]["description"].startswith("Experimental! Enable new caching")
+    assert "v6.8.0.0" not in json.dumps(res)
+
+
+@pytest.mark.parametrize(
+    ("parent_major", "expected"),
+    [("v6.8.0.0", True), ("v7.0.0.0", True), ("–", False), ("", False), ("  ", False)],
+)
+def test_parse_shopware_feature_flags_maps_parent_major_column_to_boolean(parent_major, expected):
+    html = (
+        "<table class='feature-flags'><thead><tr><th>Name</th><th>Parent major</th>"
+        "<th>Default</th><th>Active</th><th>Description</th></tr></thead><tbody><tr>"
+        f"<td>FLAG</td><td>{parent_major}</td>"
+        "<td><svg><use xlink:href='#icons-solid-x'></use></svg></td>"
+        "<td><svg><use xlink:href='#icons-solid-checkmark'></use></svg></td>"
+        "<td>Flag</td></tr></tbody></table>"
+    )
+
+    (item,) = profiler.parse_panel("shopware_feature_flags", 200, html)["list"]
+
+    assert item["major"] is expected
+    assert item["default"] is False
+    assert item["active"] is True
+
+
 def test_parse_shopware_feature_flags_bounds_list_but_counts_all_rows():
     html = read("shopware-feature-flags.html")
     row = html[

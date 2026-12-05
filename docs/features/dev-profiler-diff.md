@@ -71,8 +71,8 @@ id = "read-shopware-profiler"
 journey = "read-profiler"
 title = "Read Shopware's real profiler extensions"
 ui_text = "The agent probes a real Shopware profiler and reads its DAL, rules, feature flags, cache tags and opt-in Cart collector."
-report_text = "The blocking Shopware Docker gate proves collector probing, direct `app.connection_collector` selection, the lightweight Feature Flags panel and the extended Cart panel against Shopware 6.7.13.1."
-given = "The Docker gate starts Shopware 6.7.13.1, MariaDB and Chrome in dev mode."
+report_text = "The blocking Shopware Docker gate proves collector probing, direct `app.connection_collector` selection, the lightweight Feature Flags panel and the extended Cart panel against Shopware 6.7.16.2."
+given = "The Docker gate starts Shopware 6.7.16.2, MariaDB and Chrome in dev mode."
 when = "cdpx runs its default lightweight selection, then explicitly requests `shopware_cart`."
 then = "The real Shopware collectors report repeated and tagged DAL queries, rules, cache tags, a deterministic feature flag and a real bounded cart/pipeline without exposing profiler or cart secrets."
 target = "shopware"
@@ -269,7 +269,10 @@ Gotchas and error cases:
   the former describes Rule Builder rules active for one request, while the
   latter describes technical rollout flags. Feature flags expose total
   `count`, total `active`, `truncated` and at most 20 rows; booleans come from
-  Shopware's checkmark/x SVGs.
+  Shopware's checkmark/x SVGs. Since Shopware 6.7.16 the "Parent major"
+  column shows a version such as `v6.8.0.0` or `–` instead of an icon:
+  `major` stays a boolean, true when a parent major version is shown. The
+  older icon column is still recognized.
 - `shopware_cart` is extended/opt-in because its HTML contains a potentially
   large hidden VarDumper row per line. cdpx never returns those dumps, cart
   tokens, payloads, serialized Cart objects or full extensions. Localized
@@ -385,7 +388,7 @@ Synopsis: `./dev check`, `./dev test-symfony-e2e` or `./dev test-shopware-e2e`
 The full gate runs two profiler suites. The Symfony suite uses
 `docker-compose.symfony-e2e.yml` and `tests/symfony-app/`: its controllers
 exercise real Doctrine, cache, HTTP client, Messenger, Twig, exception,
-routing and timing collectors. The Shopware suite uses Shopware 6.7.13.1,
+routing and timing collectors. The Shopware suite uses Shopware 6.7.16.2,
 MariaDB and a minimal plugin route to prove collector probing, direct
 `app.connection_collector` selection without a speculative `db` request,
 tagged DAL SQL/source extraction, active rules, cache-tag emissions, a real
