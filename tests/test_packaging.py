@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -71,6 +72,22 @@ def test_release_version_pins_move_together():
         text = Path(source).read_text(encoding="utf-8")
         for token in tokens:
             assert token in text, f"{source}: stale version pin, expected {token!r}"
+
+
+def test_pages_reads_the_installer_default_version():
+    """The Pages guard extracts the installer's default version with sed
+    before deciding whether that release is complete; the expression must
+    keep matching the pinned line that ``./dev bump`` rewrites."""
+    pages = Path(".github/workflows/pages.yml").read_text(encoding="utf-8")
+    match = re.search(r"sed -n '([^']+)' packaging/install", pages)
+    assert match is not None
+    result = subprocess.run(
+        ["sed", "-n", match.group(1), "packaging/install"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.strip() == f"v{__version__}"
 
 
 def test_license_is_declared_and_present():
@@ -255,6 +272,13 @@ def test_release_portal_and_ci_require_all_runtime_proofs():
     pages = Path(".github/workflows/pages.yml").read_text(encoding="utf-8")
     assert "      - main" in pages
     assert "master" not in pages
+    #: the bump merge reaches main before the release assets exist; Pages
+    #: serves packaging/install only once its default version is released
+    #: with SHA256SUMS, otherwise the verified installer of the latest release
+    assert "cp packaging/install site/install" in pages
+    assert "grep -qx SHA256SUMS" in pages
+    assert "gh release download --pattern install --pattern SHA256SUMS" in pages
+    assert "sha256sum -c -" in pages
 
     compose = Path("docker-compose.symfony-e2e.yml").read_text(encoding="utf-8")
     assert "CDPX_PROOF_RETENTION_DAYS" in compose
@@ -313,6 +337,12 @@ def test_ci_and_release_workflows_keep_permissions_narrow():
         "contents": "write",
         "packages": "write",
     }
+    #: the installer flips to the new version only after the release and
+    #: its assets exist: the dispatch job runs after promotion and can only
+    #: start workflows
+    assert jobs["pages"]["needs"] == "promote"
+    assert jobs["pages"]["permissions"] == {"actions": "write"}
+    assert 'gh workflow run pages.yml --ref "$DEFAULT_BRANCH"' in release_text
 
 
 def test_public_community_files_and_generated_artifact_policy():
