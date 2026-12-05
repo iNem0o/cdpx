@@ -1,6 +1,7 @@
 """HTTP discovery (/json) and WebSocket client, validated against the CDP mock."""
 
 import json
+import warnings
 
 import pytest
 
@@ -237,6 +238,14 @@ def test_send_and_result(mock, evidence_case):
             "Mock protocol trace (Page.enable)",
             {"Page.enable": mock.commands_for("Page.enable")},
         )
+
+
+def test_connection_uses_the_non_deprecated_websockets_api(mock):
+    """Opening and closing a client emits no websockets DeprecationWarning."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        with _connect(mock) as c:
+            assert c.send("Page.enable") == {}
 
 
 def test_connection_failure_is_wrapped_with_endpoint_context(monkeypatch):
