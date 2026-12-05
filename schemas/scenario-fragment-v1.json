@@ -408,6 +408,43 @@
         "capture": {"$ref": "#/$defs/capture"}
       }
     },
+    "screencastStartStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["screencast_start"],
+      "properties": {
+        "screencast_start": {
+          "description": "Start writing timestamped Page.screencastFrame images under the run; at most one active screencast.",
+          "oneOf": [
+            {"const": true},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "format": {"enum": ["jpeg", "png"], "default": "jpeg"},
+                "quality": {"type": "integer", "minimum": 1, "maximum": 100, "default": 80},
+                "max_width": {"type": "integer", "minimum": 1, "maximum": 4096},
+                "max_height": {"type": "integer", "minimum": 1, "maximum": 4096},
+                "every_nth_frame": {"type": "integer", "minimum": 1, "maximum": 60, "default": 1},
+                "max_frames": {"type": "integer", "minimum": 1, "maximum": 2000, "default": 600}
+              }
+            }
+          ]
+        },
+        "label": {"$ref": "#/$defs/label"},
+        "capture": {"$ref": "#/$defs/capture"}
+      }
+    },
+    "screencastStopStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["screencast_stop"],
+      "properties": {
+        "screencast_stop": {"const": true},
+        "label": {"$ref": "#/$defs/label"},
+        "capture": {"$ref": "#/$defs/capture"}
+      }
+    },
     "step": {
       "oneOf": [
         {"$ref": "#/$defs/includeStep"},
@@ -423,7 +460,9 @@
         {"$ref": "#/$defs/viewportStep"},
         {"$ref": "#/$defs/hideStep"},
         {"$ref": "#/$defs/maskStep"},
-        {"$ref": "#/$defs/disableAnimationsStep"}
+        {"$ref": "#/$defs/disableAnimationsStep"},
+        {"$ref": "#/$defs/screencastStartStep"},
+        {"$ref": "#/$defs/screencastStopStep"}
       ]
     }
   }

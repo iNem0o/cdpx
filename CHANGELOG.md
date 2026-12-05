@@ -32,6 +32,18 @@ cdpx uses semantic versioning.
   `kind: "init_script"`, so they enter the scenario digest;
   `scenario validate` reports `clock` and `init_scripts` (path and SHA-256
   only).
+- Scenario steps `screencast_start`/`screencast_stop` record
+  `Page.startScreencast` frames, acknowledged as soon as cdpx reads them,
+  into `NNN-label-screencast/` with a `cdpx.screencast/v1` manifest
+  (timestamps, offsets, hashes) and an ffmpeg concat list. Frames are
+  `opaque-restricted`, bounded by `max_frames`, deleted when the next origin
+  check refuses the document, and refused around `frame_type`. `wait_ms`
+  now reads the CDP socket while waiting instead of sleeping, so late events
+  are buffered for the passive collectors.
+- `CDPClient.set_event_handler` and `CDPClient.send_detached` let a
+  primitive consume an event type during any read and send fire-and-forget
+  commands; `SecureArtifactWriter.write_bytes(defer_manifest=True)`,
+  `flush_manifest()` and `discard()` support bursts of artifacts.
 
 ### Fixed
 

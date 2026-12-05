@@ -241,6 +241,8 @@ SCENARIO_STEP_EXAMPLES: dict[str, dict] = {
     "hide": {"hide": [".sw-notification-center", "#cookie-banner"]},
     "mask": {"mask": {"selectors": [".sw-avatar"], "color": "#222222"}},
     "disable_animations": {"disable_animations": True},
+    "screencast_start": {"screencast_start": {"format": "jpeg", "max_frames": 120}},
+    "screencast_stop": {"screencast_stop": True},
 }
 
 
@@ -259,11 +261,15 @@ def _scenario_schema_validator():
 
 
 def _example_scenario(step: dict) -> dict:
+    steps = [{**step, "label": "contract"}]
+    # A screencast_stop is only meaningful after a start.
+    if "screencast_stop" in step:
+        steps.insert(0, {"screencast_start": True})
     return {
         "schema": "cdpx.scenario/v1",
         "name": "schema_contract",
         "context": {"base_url": "http://shop.test"},
-        "steps": [{**step, "label": "contract"}],
+        "steps": steps,
     }
 
 
@@ -288,7 +294,7 @@ def test_every_parser_step_example_validates_against_the_published_schema(monkey
         document = _example_scenario(step)
         errors = [error.message for error in validator.iter_errors(document)]
         assert errors == [], f"{verb}: {errors}"
-        assert scenarios.parse(document).steps[0].verb == verb
+        assert scenarios.parse(document).steps[-1].verb == verb
 
 
 def test_schema_rejects_what_the_parser_rejects_for_viewport():

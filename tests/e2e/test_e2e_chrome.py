@@ -3831,6 +3831,32 @@ assertions:
     assert js.evaluate(c, "String(window.__cdpxSeed)") == "undefined"
 
 
+def test_screencast_records_acknowledged_frames_real(page, tmp_path, evidence_case):
+    """Real Chrome keeps pushing frames only because each one is acknowledged
+    while cdpx reads the socket: an animated page yields several valid JPEG
+    frames with increasing timestamps, and stopping ends the stream."""
+    from cdpx.artifacts import SecureArtifactWriter
+    from cdpx.primitives import screencast
+
+    c, base = page
+    writer = SecureArtifactWriter(tmp_path, "screencast-e2e")
+    recorder = screencast.Screencast(
+        c, writer, "motion", options=screencast.ScreencastOptions(max_width=640, max_frames=50)
+    )
+    recorder.start()
+    nav.navigate(c, f"{base}/capture.html")
+    c.settle(1.5)
+    entry = recorder.stop()
+    manifest = json.loads((writer.run_dir / entry.path).read_text(encoding="utf-8"))
+    assert manifest["frame_count"] >= 3, manifest
+    stamps = [frame["timestamp"] for frame in manifest["frames"]]
+    assert stamps == sorted(stamps)
+    first = writer.run_dir / "motion" / manifest["frames"][0]["file"]
+    assert first.read_bytes().startswith(b"\xff\xd8")
+    c.settle(0.3)
+    assert len(list((writer.run_dir / "motion").glob("frame-*"))) == manifest["frame_count"]
+
+
 def test_json_endpoint_reachable_from_page(page):
     """The fixture server is reachable from the page's context: a real
     same-origin fetch succeeds and returns the expected JSON."""

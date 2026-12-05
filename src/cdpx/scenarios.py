@@ -42,6 +42,7 @@ from cdpx.primitives import (
     js,
     nav,
     profiler,
+    screencast,
 )
 from cdpx.runtime_config import ConfigurationError, interpolate_environment_text
 from cdpx.security import (
@@ -67,7 +68,10 @@ STEP_ACTIONS = {
     "hide",
     "mask",
     "disable_animations",
+    "screencast_start",
+    "screencast_stop",
 }
+SCREENCAST_VERBS = {"screencast_start", "screencast_stop"}
 STEP_KEYS = STEP_ACTIONS | {"label", "capture"}
 #: Browser-free authority classification used by ``scenario validate``. It
 #: mirrors ``policy.action_authority`` for the materialized actions so the
@@ -279,6 +283,7 @@ class ScenarioOperation:
     style_kind: str | None = None
     style_selectors: tuple[str, ...] = ()
     style_color: str = capture.DEFAULT_MASK_COLOR
+    screencast_options: screencast.ScreencastOptions | None = None
 
 
 @dataclass(frozen=True)
@@ -318,6 +323,8 @@ class ScenarioRun:
     measurement_environment: dict[str, Any] | None = None
     clock: dict[str, Any] | None = None
     init_scripts: list[dict[str, str]] = field(default_factory=list)
+    screencast_recorder: screencast.Screencast | None = None
+    screencast_label: str | None = None
 
     def finding(
         self,
@@ -656,6 +663,7 @@ def parse(
         raise ScenarioUsageError(f"{where}context.emulation unknown: {emulation_preset}")
     intercept_rules = _parse_intercept_rules(context.get("intercept", []), where)
     steps = _parse_steps(raw.get("steps"), where, sources=step_sources)
+    _validate_screencast_sequence(steps, where)
     assertions = _parse_assertions(raw.get("assertions", []), where)
     artifacts = _parse_artifacts(raw.get("artifacts", []), where, "artifacts")
     _validate_sensitive_captures(steps, artifacts, where)
@@ -870,6 +878,10 @@ def run(
                 step="final",
                 error_path="$.final.origin_error",
             )
+        _screencast_checkpoint(run_state, origin_allowed)
+        if run_state.screencast_recorder is not None:
+            # A screencast left running stops before the final proofs.
+            _stop_screencast(run_state)
         if origin_allowed:
             _run_assertions(client, collector, run_state, scenario_spec.assertions)
             origin_allowed = _record_current_origin(
@@ -891,6 +903,12 @@ def run(
                 timeout,
             )
     finally:
+        if run_state.screencast_recorder is not None:
+            try:
+                run_state.screencast_recorder.discard_unverified()
+                _stop_screencast(run_state)
+            except ACTION_ERRORS as error:
+                run_state.finding("artifact_failed", f"screencast proof unavailable: {error}")
         if run_state.vitals_handle:
             diagnostics.release_vitals_collector(client, run_state.vitals_handle)
         for identifier in reversed(document_scripts):
@@ -950,18 +968,23 @@ def _execute_scenario_operation(
     previous_document_url = run_state.last_document_url
     try:
         _assert_origin(client, scenario, step, allowed_origins)
+        if run_state.screencast_recorder is not None and run_state.screencast_recorder.active:
+            run_state.screencast_recorder.mark_verified()
         if step.verb == "goto":
             # The requested URL is recorded even when the navigation fails:
             # the binding distinguishes what was asked from what is displayed.
             run_state.last_requested_url = _absolute_url(scenario.base_url, step.value)
-        result = _run_operation(
-            client,
-            operation,
-            timeout,
-            settle,
-            allowed_origins,
-            scenario.intercept_rules,
-        )
+        if step.verb in SCREENCAST_VERBS:
+            result = _screencast_operation(client, operation, run_state)
+        else:
+            result = _run_operation(
+                client,
+                operation,
+                timeout,
+                settle,
+                allowed_origins,
+                scenario.intercept_rules,
+            )
         if scenario.intercept_rules and step.verb in {"goto", "click"}:
             _record_interception(run_state, step, result)
         record["result"] = _persistable_step_result(step, result, redaction)
@@ -991,6 +1014,7 @@ def _execute_scenario_operation(
         verb=step.verb,
         previous_document_url=previous_document_url,
     )
+    _screencast_checkpoint(run_state, origin_allowed)
     if origin_allowed:
         _capture_many(
             client,
@@ -1002,6 +1026,57 @@ def _execute_scenario_operation(
             timeout,
         )
     return bool(record["ok"]), origin_allowed
+
+
+def _screencast_operation(
+    client: CDPClient,
+    operation: ScenarioOperation,
+    run_state: ScenarioRun,
+) -> dict[str, Any]:
+    step = operation.step
+    if step.verb == "screencast_start":
+        options = operation.screencast_options
+        assert options is not None
+        directory = f"{step.index:03d}-{slugify(step.label)}-screencast"
+        recorder = screencast.Screencast(client, run_state.writer, directory, options=options)
+        recorder.start()
+        run_state.screencast_recorder = recorder
+        run_state.screencast_label = step.label
+        return {"started": True, "directory": directory, **options.as_dict()}
+    return _stop_screencast(run_state)
+
+
+def _stop_screencast(run_state: ScenarioRun) -> dict[str, Any]:
+    recorder = run_state.screencast_recorder
+    if recorder is None:
+        raise ScenarioUsageError("screencast_stop without an active screencast")
+    run_state.screencast_recorder = None
+    entry = recorder.stop()
+    record = _artifact(
+        "screencast",
+        run_state.screencast_label or "screencast",
+        entry,
+        run_state.evidence_dir,
+    )
+    summary = {
+        "frame_count": len(recorder.frames),
+        "dropped_frames": recorder.dropped_frames,
+        "discarded_frames": recorder.discarded_frames,
+        "frames_dir": str(run_state.evidence_dir / recorder.directory),
+    }
+    run_state.artifacts.append({**record, **summary})
+    return {"stopped": True, **summary}
+
+
+def _screencast_checkpoint(run_state: ScenarioRun, origin_allowed: bool) -> None:
+    """Keep only frames whose document passed the origin policy."""
+    recorder = run_state.screencast_recorder
+    if recorder is None or not recorder.active:
+        return
+    if origin_allowed:
+        recorder.mark_verified()
+    else:
+        recorder.discard_unverified()
 
 
 def _record_current_origin(
@@ -1297,6 +1372,11 @@ def _validate_step_value(verb: str, value: Any, prefix: str) -> None:
     elif verb == "disable_animations":
         if value is not True:
             raise ScenarioUsageError(f"{prefix}{verb} must be true")
+    elif verb == "screencast_start":
+        _screencast_options(value, f"{prefix}{verb}")
+    elif verb == "screencast_stop":
+        if value is not True:
+            raise ScenarioUsageError(f"{prefix}{verb} must be true")
     elif verb == "viewport":
         if value not in emulation.VIEWPORT_PROFILES:
             raise ScenarioUsageError(
@@ -1405,6 +1485,44 @@ def _validate_step_value(verb: str, value: Any, prefix: str) -> None:
             raise ScenarioUsageError(f"{prefix}{verb} requires an object with secret_ref")
 
 
+_SCREENCAST_FIELDS = {
+    "format",
+    "quality",
+    "max_width",
+    "max_height",
+    "every_nth_frame",
+    "max_frames",
+}
+
+
+def _screencast_options(value: Any, field: str) -> screencast.ScreencastOptions:
+    if value is True:
+        return screencast.ScreencastOptions()
+    if not isinstance(value, dict):
+        raise ScenarioUsageError(f"{field} must be true or an options object")
+    _unknown(value, _SCREENCAST_FIELDS, f"{field}.")
+    try:
+        return screencast.ScreencastOptions(**value)
+    except ValueError as error:
+        raise ScenarioUsageError(f"{field}: {error}") from error
+
+
+def _validate_screencast_sequence(steps: list[ScenarioStep], where: str) -> None:
+    active: ScenarioStep | None = None
+    for step in steps:
+        prefix = _step_prefix(where, step.index, step.source)
+        if step.verb == "screencast_start":
+            if active is not None:
+                raise ScenarioUsageError(
+                    f"{prefix}screencast_start: a screencast started at {active.label} is active"
+                )
+            active = step
+        elif step.verb == "screencast_stop":
+            if active is None:
+                raise ScenarioUsageError(f"{prefix}screencast_stop without an active screencast")
+            active = None
+
+
 def _mask_spec(value: Any, field: str) -> tuple[tuple[str, ...], str]:
     selectors: Any = value
     color = capture.DEFAULT_MASK_COLOR
@@ -1468,6 +1586,12 @@ def prepare(scenario: Scenario, context: OrchestrationContext) -> PreparedScenar
             )
         elif step.verb == "disable_animations":
             operation = ScenarioOperation(step, style_kind="disable_animations")
+        elif step.verb == "screencast_start":
+            operation = ScenarioOperation(
+                step, screencast_options=_screencast_options(step.value, step.label)
+            )
+        elif step.verb == "screencast_stop":
+            operation = ScenarioOperation(step)
         elif step.verb == "type":
             operation = ScenarioOperation(
                 step,
@@ -1602,7 +1726,9 @@ def _run_operation(
             raise CDPTimeout(
                 f"scenario wait_ms {operation.delay_ms} exceeds step timeout {timeout}s"
             )
-        time.sleep(seconds)
+        # Reading the socket while waiting keeps acknowledging screencast
+        # frames and buffers late events for the passive collectors.
+        client.settle(seconds)
         return {"waited_ms": operation.delay_ms}
     raise ScenarioUsageError(f"operation not materialized: {operation.step.label}")
 
@@ -1656,8 +1782,21 @@ def _validate_sensitive_captures(
     steps: list[ScenarioStep], artifacts: list[CaptureSpec], where: str
 ) -> None:
     sensitive = False
+    recording = False
     for step in steps:
+        if step.verb == "screencast_start":
+            if sensitive:
+                raise ScenarioUsageError(
+                    f"{where}steps[{step.index}]: screencast forbidden after frame_type"
+                )
+            recording = True
+        elif step.verb == "screencast_stop":
+            recording = False
         if step.verb == "frame_type":
+            if recording:
+                raise ScenarioUsageError(
+                    f"{where}steps[{step.index}]: frame_type forbidden while a screencast is active"
+                )
             sensitive = True
         if sensitive and has_capture(step.capture, "screenshot"):
             raise ScenarioUsageError(

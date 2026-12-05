@@ -474,7 +474,8 @@ Supported executable schema (`cdpx.scenario/v1`):
   `privileged`; `scenario validate` reports it with the clock and the script
   hashes.
 - Steps: `goto`, `wait_visible`, `click`, `type`, `frame_type`, `key`, `eval`,
-  `wait_text`, `wait_ms`, `viewport`, `hide`, `mask`, `disable_animations`. `wait_ms` is a 0..60000 integer and must fit the
+  `wait_text`, `wait_ms`, `viewport`, `hide`, `mask`, `disable_animations`,
+  `screencast_start`, `screencast_stop`. `wait_ms` is a 0..60000 integer and must fit the
   per-step scenario `--timeout`. `wait_visible` requires an element that is attached,
   rendered, visible and has a non-zero box; its deadline is the bounded
   scenario `--timeout`. `viewport` is `desktop` or `mobile` and applies that
@@ -522,6 +523,29 @@ Supported executable schema (`cdpx.scenario/v1`):
   `<` and `/*` are refused in selectors. An invalid selector fails the step.
   Because they rewrite the page presentation, these steps require
   `privileged`, like `eval` and emulation.
+- Screencast: `screencast_start` (`true` or `{format: jpeg|png, quality:
+  1-100, max_width, max_height: 1-4096, every_nth_frame: 1-60, max_frames:
+  1-2000}`, defaults jpeg, quality 80, 600 frames) starts
+  `Page.startScreencast`; `screencast_stop: true` ends it. Chrome sends the
+  next frame only after the previous one is acknowledged, and cdpx
+  acknowledges while it reads the CDP socket — during actions, waits
+  (`wait_ms` keeps reading) and the per-step settle — so frames follow what
+  the journey does rather than a fixed frame rate. Frames beyond
+  `max_frames` are acknowledged and counted in `dropped_frames`. At most one
+  screencast is active; a screencast still running at the end stops before
+  the final proofs. The frames land in `NNN-label-screencast/` as
+  `frame-000001.jpeg`… (`opaque-restricted`), with a `manifest.json`
+  (`cdpx.screencast/v1`: options, per-frame `timestamp`, `offset_ms`, size,
+  SHA-256 and viewport metadata) and an ffmpeg `frames.ffconcat` list using
+  the real frame durations (`internal`). The `screencast` artifact in the
+  result points at the manifest and reports `frame_count`, `dropped_frames`,
+  `discarded_frames` and `frames_dir`. Frames read after the last
+  allowed-origin checkpoint are deleted (`discarded_frames`) when the next
+  origin check refuses the document, and a screencast cannot be active
+  during or start after `frame_type`. cdpx ships no video encoder; assemble
+  the frames on a reviewer machine with
+  `ffmpeg -f concat -safe 0 -i frames.ffconcat -fps_mode vfr -pix_fmt yuv420p screencast.mp4`
+  run inside the frames directory.
 - `capture` on a step: a list among `screenshot`, `console`, `network`,
   `profiler`, `vitals`. A vitals capture reads a collector that was
   registered before the first navigation (every journey document is

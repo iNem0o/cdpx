@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from collections.abc import Callable
 from typing import Any, TypeGuard
 
 from websockets.sync.client import connect
@@ -70,6 +71,12 @@ class CDPClient:
         self._id = 0
         self.events: list[CDPEvent] = []
         self._responses: dict[int, CDPResponse] = {}
+        #: Events consumed as soon as they are read, whatever the caller is
+        #: waiting for (e.g. screencast frames that Chrome needs acknowledged
+        #: before it sends the next one). They never reach ``self.events``.
+        self._event_handlers: dict[str, Callable[[CDPEvent], None]] = {}
+        #: Fire-and-forget command ids whose responses are dropped on arrival.
+        self._detached: set[int] = set()
         try:
             self._ws = connect(ws_url, max_size=64 * 1024 * 1024, open_timeout=timeout)
         except Exception as error:
@@ -126,6 +133,22 @@ class CDPClient:
                 f"transport interrupted while sending {method}: {error}"
             ) from error
         return cmd_id
+
+    def send_detached(self, method: str, params: CDPParams | None = None) -> None:
+        """Send a command whose response (or error) is discarded on arrival."""
+        self._detached.add(self.send_nowait(method, params))
+
+    def set_event_handler(self, method: str, handler: Callable[[CDPEvent], None] | None) -> None:
+        """Consume ``method`` events with ``handler`` while reading the socket.
+
+        The handler runs synchronously inside any read (send, wait, collect,
+        settle); it must be quick and must not wait for a response itself.
+        ``None`` removes the handler.
+        """
+        if handler is None:
+            self._event_handlers.pop(method, None)
+        else:
+            self._event_handlers[method] = handler
 
     def wait_response(self, cmd_id: int, timeout: float | None = None) -> CDPResult:
         """Wait for the response to a command sent with :meth:`send_nowait`.
@@ -245,6 +268,26 @@ class CDPClient:
             raise CDPTimeout(f"timeout waiting for {waiting_for}") from e
 
     def _receive_message(self, timeout: float, waiting_for: str) -> InboundMessage:
+        # getattr: test doubles may build a client without __init__.
+        handlers = getattr(self, "_event_handlers", None)
+        detached = getattr(self, "_detached", None)
+        if not handlers and not detached:
+            return self._receive_one(timeout, waiting_for)
+        assert handlers is not None and detached is not None
+        deadline = time.monotonic() + timeout
+        while True:
+            message = self._receive_one(max(deadline - time.monotonic(), 0.0), waiting_for)
+            if _is_event(message):
+                handler = handlers.get(message["method"])
+                if handler is not None:
+                    handler(message)
+                    continue
+            elif _is_response(message) and message["id"] in detached:
+                detached.discard(message["id"])
+                continue
+            return message
+
+    def _receive_one(self, timeout: float, waiting_for: str) -> InboundMessage:
         try:
             raw = self._ws.recv(timeout=timeout)
         except TimeoutError:

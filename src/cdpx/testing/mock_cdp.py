@@ -79,6 +79,11 @@ class MockCDP:
         self.fetch_resolution_script: list[dict] = []  # events emitted during a Fetch verdict
         self.fetch_disable_script: list[dict] = []  # events emitted after Fetch.disable responds
         self.new_document_scripts: dict[str, str] = {}  # identifier -> registered source
+        # Screencast: like Chrome, the next frame is pushed only after the
+        # previous one is acknowledged, until `screencast_frames` are sent.
+        self.screencast_frames = 3
+        self._screencast_sent = 0
+        self._screencast_active = False
         self._world_context_ids: dict[str, int] = {}
         self._rgaa_world_targets: set[str] = set()
         # Direct target WebSockets are distinct CDP sessions; Fetch state does not
@@ -439,6 +444,19 @@ class MockCDP:
             self.fetch_disable_script = []
             return {}, None, events
 
+        if method == "Page.startScreencast":
+            self._screencast_active = True
+            self._screencast_sent = 0
+            events.extend(self._next_screencast_frame())
+            return {}, None, events
+        if method == "Page.screencastFrameAck":
+            if self._screencast_active:
+                events.extend(self._next_screencast_frame())
+            return {}, None, events
+        if method == "Page.stopScreencast":
+            self._screencast_active = False
+            return {}, None, events
+
         if method == "Page.captureScreenshot":
             return {"data": base64.b64encode(TINY_PNG).decode()}, None, events
         if method == "Page.printToPDF":
@@ -533,6 +551,29 @@ class MockCDP:
             )
 
         return None, {"code": -32601, "message": f"'{method}' wasn't found"}, events
+
+    def _next_screencast_frame(self) -> list[dict]:
+        if self._screencast_sent >= self.screencast_frames:
+            return []
+        self._screencast_sent += 1
+        return [
+            {
+                "method": "Page.screencastFrame",
+                "params": {
+                    "data": base64.b64encode(TINY_PNG).decode(),
+                    "sessionId": self._screencast_sent,
+                    "metadata": {
+                        "offsetTop": 0,
+                        "pageScaleFactor": 1,
+                        "deviceWidth": 800,
+                        "deviceHeight": 600,
+                        "scrollOffsetX": 0,
+                        "scrollOffsetY": 0,
+                        "timestamp": 1000.0 + self._screencast_sent * 0.04,
+                    },
+                },
+            }
+        ]
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - supervised process

@@ -3316,3 +3316,146 @@ def test_document_preparation_requires_privileged_before_cdp(mock, cli_manifest,
     assert code == 1 and "requires privileged" in err
     assert mock.commands_for("Page.addScriptToEvaluateOnNewDocument") == []
     assert mock.commands_for("Page.navigate") == []
+
+
+def test_scenario_screencast_writes_acknowledged_frames_and_manifest(mock, tmp_path):
+    """Every Page.screencastFrame is written and acknowledged as soon as it is
+    read; the stop step publishes a manifest and an ffmpeg concat list, and
+    frames stay opaque while the manifest is internal."""
+    mock.screencast_frames = 4
+    scenario = scenarios.parse(
+        {
+            "name": "motion",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"label": "rec", "screencast_start": {"format": "png", "max_width": 640}},
+                {"goto": "/admin"},
+                {"wait_ms": 50},
+                {"screencast_stop": True},
+            ],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+
+    assert result["verdict"] == "pass", result["findings"]
+    assert mock.commands_for("Page.startScreencast") == [
+        {"format": "png", "everyNthFrame": 1, "maxWidth": 640}
+    ]
+    acks = mock.commands_for("Page.screencastFrameAck")
+    assert [ack["sessionId"] for ack in acks] == [1, 2, 3, 4]
+    assert len(mock.commands_for("Page.stopScreencast")) == 1
+    record = next(a for a in result["artifacts"] if a["type"] == "screencast")
+    assert record["label"] == "rec" and record["frame_count"] == 4
+    frames_dir = Path(record["frames_dir"])
+    assert frames_dir.name == "000-rec-screencast"
+    manifest = json.loads(Path(record["path"]).read_text(encoding="utf-8"))
+    assert manifest["schema"] == "cdpx.screencast/v1"
+    assert [frame["file"] for frame in manifest["frames"]] == [
+        f"frame-00000{n}.png" for n in range(1, 5)
+    ]
+    assert [frame["offset_ms"] for frame in manifest["frames"]] == [0.0, 40.0, 80.0, 120.0]
+    assert manifest["frames"][0]["device_width"] == 800
+    concat = (frames_dir / "frames.ffconcat").read_text(encoding="utf-8").splitlines()
+    assert concat[:3] == ["ffconcat version 1.0", "file 'frame-000001.png'", "duration 0.040"]
+    assert concat[-1] == "file 'frame-000004.png'"
+    evidence = json.loads(
+        (Path(result["evidence_dir"]) / "manifest.json").read_text(encoding="utf-8")
+    )
+    classes = {entry["path"]: entry["classification"] for entry in evidence["artifacts"]}
+    assert classes["000-rec-screencast/frame-000001.png"] == "opaque-restricted"
+    assert classes["000-rec-screencast/manifest.json"] == "internal"
+    assert stat.S_IMODE((frames_dir / "frame-000001.png").stat().st_mode) == 0o600
+
+
+def test_scenario_screencast_bounds_frames_and_stops_at_the_end(mock, tmp_path):
+    mock.screencast_frames = 5
+    scenario = scenarios.parse(
+        {
+            "name": "bounded_motion",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"screencast_start": {"max_frames": 2}}, {"goto": "/"}],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    record = next(a for a in result["artifacts"] if a["type"] == "screencast")
+    assert record["frame_count"] == 2 and record["dropped_frames"] == 3
+    #: dropped frames are still acknowledged so Chrome never stalls
+    assert len(mock.commands_for("Page.screencastFrameAck")) == 5
+    assert len(mock.commands_for("Page.stopScreencast")) == 1
+
+
+def test_scenario_screencast_discards_frames_of_a_refused_origin(mock, tmp_path):
+    """Frames read after the last allowed-origin checkpoint are deleted when
+    the next check refuses the document."""
+    target = next(iter(mock.targets))
+    # Baseline, then before/after the start step and before the click: allowed.
+    allowed = ["http://shop.test/"] * 4
+    mock.on_eval("window.location.href", *allowed, "https://evil.example/")
+    scenario = scenarios.parse(
+        {
+            "name": "redirected_motion",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"screencast_start": True}, {"click": "#leave"}],
+        }
+    )
+    mock.on_eval("getBoundingClientRect", json.dumps({"x": 0, "y": 0, "width": 10, "height": 10}))
+    with client_for(mock) as client:
+        mock.targets[target]["url"] = "http://shop.test/"
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "fail"
+    record = next(a for a in result["artifacts"] if a["type"] == "screencast")
+    assert record["frame_count"] + record["discarded_frames"] == 3
+    assert record["discarded_frames"] >= 1
+    kept = sorted(Path(record["frames_dir"]).glob("frame-*"))
+    assert len(kept) == record["frame_count"]
+
+
+@pytest.mark.parametrize(
+    ("steps", "message"),
+    [
+        ([{"screencast_stop": True}], "without an active screencast"),
+        ([{"screencast_start": True}, {"screencast_start": True}], "is active"),
+        ([{"screencast_start": {"format": "webm"}}], "jpeg or png"),
+        ([{"screencast_start": {"max_frames": 5000}}], "max_frames"),
+        ([{"screencast_start": {"fps": 30}}], "unknown field"),
+        (
+            [
+                {"screencast_start": True},
+                {
+                    "frame_type": {
+                        "selector": "iframe",
+                        "frame_origin": "https://psp.test",
+                        "secret_ref": "CARD",
+                    }
+                },
+            ],
+            "frame_type forbidden while a screencast is active",
+        ),
+        (
+            [
+                {
+                    "frame_type": {
+                        "selector": "iframe",
+                        "frame_origin": "https://psp.test",
+                        "secret_ref": "CARD",
+                    }
+                },
+                {"screencast_start": True},
+            ],
+            "screencast forbidden after frame_type",
+        ),
+    ],
+)
+def test_parse_rejects_invalid_screencast_sequences(steps, message):
+    with pytest.raises(scenarios.ScenarioUsageError, match=message):
+        scenarios.parse(
+            {"name": "bad", "context": {"base_url": "https://shop.test"}, "steps": steps}
+        )
