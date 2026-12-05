@@ -111,7 +111,13 @@ and eval errors are always masked.
 Before stdout, stderr or structured persistence, the cross-cutting
 redaction:
 
-- replaces explicitly registered secrets and high-confidence Bearer/JWT;
+- replaces explicitly registered secrets and high-confidence Bearer/JWT.
+  Registered secrets match by exact value: one of 16 characters or more is
+  masked anywhere, even inside a longer token; a shorter one is masked
+  wherever it stands as a whole token (not glued to a letter, digit, `_` or
+  `-`), so a weak value such as `shopware` is still masked in `"shopware"`,
+  `password=shopware` or `/srv/shopware/`, but no longer corrupts
+  `/srv/shopware-app/` or `shopwareAdmin`;
 - masks authentication headers, cookies and API keys;
 - strips userinfo and fragments from URLs and masks every query value;
 - reduces `data:` URLs to a content-free marker;

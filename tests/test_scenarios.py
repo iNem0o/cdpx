@@ -3561,3 +3561,39 @@ def test_parse_rejects_invalid_eval_objects(value, message):
         scenarios.parse(
             {"name": "bad", "context": {"base_url": "http://shop.test"}, "steps": [{"eval": value}]}
         )
+
+
+def test_weak_secret_never_leaks_nor_corrupts_evidence_paths(mock, tmp_path, monkeypatch):
+    """Regression: a weak secret_ref value equal to part of the workspace
+    path (`shopware` in `.../shopware-rag-poc/...`) used to turn artifact
+    paths into `.../***-rag-poc/...`. Paths now stay usable while the typed
+    value is still absent from every output and evidence file."""
+    monkeypatch.setenv("ADMIN_PASSWORD", "shopware")
+    mock.on_eval("__cdpx_actionability", True)
+    mock.on_eval("__cdpx_prepare_text", True)
+    mock.on_eval("window.echo", "typed shopware into the form")
+    evidence_root = tmp_path / "shopware-rag-poc" / "evidence"
+    scenario = scenarios.parse(
+        {
+            "name": "weak_secret",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"type": {"selector": "#password", "secret_ref": "ADMIN_PASSWORD"}},
+                {"eval": {"expression": "window.echo()", "export": True}},
+            ],
+            "artifacts": ["screenshot"],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=evidence_root, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "pass", result["findings"]
+    shot = result["artifacts"][0]["path"]
+    assert "/shopware-rag-poc/evidence/" in shot and Path(shot).is_file()
+    assert result["evidence_dir"].startswith(str(evidence_root))
+    assert result["steps"][1]["result"]["value"] == "typed *** into the form"
+    rendered = json.dumps(result).replace("shopware-rag-poc", "")
+    assert "shopware" not in rendered
+    stored = (Path(result["evidence_dir"]) / "scenario-result.json").read_text(encoding="utf-8")
+    assert "shopware" not in stored.replace("shopware-rag-poc", "")

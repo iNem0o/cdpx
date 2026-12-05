@@ -51,6 +51,18 @@ cdpx uses semantic versioning.
   commands; `SecureArtifactWriter.write_bytes(defer_manifest=True)`,
   `flush_manifest()` and `discard()` support bursts of artifacts.
 
+### Changed
+
+- Registered-secret redaction is now exact-value. A secret of 16 characters
+  or more is still masked anywhere, including inside a longer token; a
+  shorter secret is masked wherever it appears as a whole token (neighbours
+  other than letters, digits, `_` and `-`). A weak secret such as
+  `shopware` no longer rewrites artifact paths like
+  `/home/dev/shopware-rag-poc/...` into `/home/dev/***-rag-poc/...`, while
+  quoted values, `key=value` pairs, path segments, URL components and free
+  text keep being masked. Bearer/JWT, header, cookie and URL rules are
+  unchanged.
+
 ### Fixed
 
 - The published `schemas/scenario-fragment-v1.json` now declares the

@@ -93,18 +93,35 @@ _SECRET_ENV_RE = re.compile(
 )
 
 
+#: A registered secret at least this long is masked wherever it appears,
+#: even inside a longer token: a collision with ordinary text is negligible.
+SUBSTRING_SECRET_MIN_LENGTH = 16
+#: Characters that extend a token. A shorter secret is masked only as a whole
+#: token, i.e. when neither neighbour is one of these characters, so a weak
+#: value such as ``shopware`` no longer rewrites ``/srv/shopware-app/...``.
+_TOKEN_CHARACTER = r"[\w-]"
+
+
 class SecretRegistry:
     """In-memory registry of exact values that must never be serialized.
 
     The registry deliberately offers no serialization method and its
     ``repr`` never includes the values. Replacements are ordered from the
     longest secret to the shortest to avoid prefix leaks.
+
+    Matching is exact-value: a secret of at least
+    ``SUBSTRING_SECRET_MIN_LENGTH`` characters is masked as a substring
+    anywhere; a shorter secret is masked whenever it appears as a whole
+    token (bounded by anything but a word character or ``-``), which covers
+    quoted values, ``key=value`` pairs, path segments, headers and free text
+    without corrupting longer identifiers that merely contain it.
     """
 
-    __slots__ = ("_values",)
+    __slots__ = ("_patterns", "_values")
 
     def __init__(self, values: Iterable[str] = ()) -> None:
         self._values: set[str] = set()
+        self._patterns: dict[str, re.Pattern[str]] = {}
         for value in values:
             self.register(value)
 
@@ -116,6 +133,27 @@ class SecretRegistry:
 
     def _values_longest_first(self) -> tuple[str, ...]:
         return tuple(sorted(self._values, key=lambda value: (-len(value), value)))
+
+    def redact(self, text: str) -> str:
+        """Replace every registered secret occurrence in ``text`` with the mask."""
+        redacted = text
+        for secret in self._values_longest_first():
+            if secret not in redacted:
+                continue
+            if len(secret) >= SUBSTRING_SECRET_MIN_LENGTH:
+                redacted = redacted.replace(secret, MASK)
+            else:
+                redacted = self._token_pattern(secret).sub(MASK, redacted)
+        return redacted
+
+    def _token_pattern(self, secret: str) -> re.Pattern[str]:
+        pattern = self._patterns.get(secret)
+        if pattern is None:
+            pattern = re.compile(
+                f"(?<!{_TOKEN_CHARACTER}){re.escape(secret)}(?!{_TOKEN_CHARACTER})"
+            )
+            self._patterns[secret] = pattern
+        return pattern
 
     def __len__(self) -> int:
         return len(self._values)
@@ -300,9 +338,7 @@ def redact_text(
     ctx = context or RedactionContext()
     if not isinstance(value, str):
         raise TypeError("redact_text expects a string")
-    redacted = value
-    for secret in ctx.secrets._values_longest_first():
-        redacted = redacted.replace(secret, MASK)
+    redacted = ctx.secrets.redact(value)
     redacted = _BEARER_RE.sub(f"Bearer {MASK}", redacted)
     redacted = _JWT_RE.sub(MASK, redacted)
     redacted = _DATA_URL_RE.sub(_embedded_url_replacer, redacted)
@@ -514,9 +550,7 @@ def _mask_malformed_url(context: RedactionContext, path: str) -> str:
 
 
 def _redact_known_text(value: str, context: RedactionContext, path: str) -> str:
-    redacted = value
-    for secret in context.secrets._values_longest_first():
-        redacted = redacted.replace(secret, MASK)
+    redacted = context.secrets.redact(value)
     if redacted != value:
         context.mark(path)
     return redacted
