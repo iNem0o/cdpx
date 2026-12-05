@@ -26,7 +26,7 @@ The sections below detail each step; this is the complete order.
    only the tag.
 6. Approve the protected `release` environment when the workflow pauses.
    Nothing publishes before this approval.
-7. Verify the promotion as described in "Tag and promotion" steps 5–7.
+7. Verify the promotion as described in "Tag and promotion" steps 5–8.
 
 ## Preconditions
 
@@ -58,7 +58,16 @@ Inspect `.proof/shareable/` and the locally built runtime. The wheel under
 5. Confirm promotion of the same digest to `X.Y.Z`, `X.Y`, `X` and `latest`.
 6. Confirm the GitHub Release contains `cdpx`, both embedded archives,
    `install`, and `SHA256SUMS`.
-7. Verify the stable installer and pinned image:
+7. Confirm the `Republish the installer once the release exists` job
+   dispatched the Pages workflow on `main` and that its run is green.
+   Merging the version bump already triggers Pages, but until the
+   `vX.Y.Z` release exists with its `cdpx`, `install` and `SHA256SUMS`
+   assets, Pages keeps serving the installer of the latest published
+   release (verified against that release's `SHA256SUMS`), so a default
+   install or `cdpx update` never points at missing assets. The dispatched
+   run, which happens after the release is created, switches the default.
+   `gh workflow run pages.yml --ref main` re-runs this check by hand.
+8. Verify the stable installer and pinned image:
 
    ```bash
    curl -fsSL https://inem0o.github.io/cdpx/install -o /tmp/cdpx-install

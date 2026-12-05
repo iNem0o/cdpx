@@ -94,3 +94,21 @@ jobs:
             set -- "$@" --notes-start-tag "$previous"
           fi
           "$@"
+
+  pages:
+    # Events raised with GITHUB_TOKEN start no workflow, except an explicit
+    # dispatch. Pages deploys only from the default branch, whose installer
+    # now finds this release's assets and switches its default version.
+    name: Republish the installer once the release exists
+    needs: promote
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the Pages workflow on the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run pages.yml --ref "$DEFAULT_BRANCH"
