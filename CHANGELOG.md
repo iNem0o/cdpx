@@ -58,7 +58,8 @@ cdpx uses semantic versioning.
   language (`hover <selector>`, `wait <selector> --hidden`), so `record`,
   `replay`, `dom-diff` and `emulate` accept them, and scenarios gain
   `hover` and `wait_hidden` steps. Existing `cdpx.record/v2` journals are
-  unchanged and still replay.
+  unchanged and still replay. The CLI contract, proof gate and site now
+  count 33 commands.
 
 - The launcher accepts a leading `--workspace DIR` (or `CDPX_WORKSPACE`
   on the host) to choose the workspace instead of the Git root, e.g. a

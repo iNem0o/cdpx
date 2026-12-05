@@ -5,7 +5,7 @@ status = "validated"
 summary = "Inspect the assigned target, open pages, and wait for deterministic browser states before reading or acting."
 entrypoints = ["cdpx tabs", "cdpx version", "cdpx goto", "cdpx wait"]
 path_globs = ["src/cdpx/discovery.py", "src/cdpx/client.py", "src/cdpx/primitives/nav.py", "tests/test_discovery_and_client.py", "tests/fixtures/index.html", "tests/fixtures/spa.html", "src/cdpx/cdp_types.py"]
-test_globs = ["tests/test_cli.py::test_wait_hidden*", "tests/test_discovery_and_client.py::*", "tests/test_primitives.py::test_navigate*", "tests/test_primitives.py::test_wait*", "tests/test_cli.py::test_tabs*", "tests/test_cli.py::test_goto*", "tests/e2e/test_e2e_chrome.py::test_navigate*", "tests/e2e/test_e2e_chrome.py::test_wait*", "tests/e2e/test_e2e_chrome.py::test_cli_browser_lifecycle*", "tests/test_primitives.py::test_event_primitives_reject_negative_budgets*", "tests/test_cli.py::test_connection_failure_exits_1*", "tests/test_cli.py::test_send_failure_exits_1*", "tests/test_cli.py::test_transport_failure_exits_1*"]
+test_globs = ["tests/test_cli.py::test_wait_hidden*", "tests/test_discovery_and_client.py::*", "tests/test_primitives.py::test_navigate*", "tests/test_primitives.py::test_wait*", "tests/test_cli.py::test_tabs*", "tests/test_cli.py::test_goto*", "tests/e2e/test_e2e_chrome.py::test_navigate*", "tests/e2e/test_e2e_chrome.py::test_goto*", "tests/e2e/test_e2e_chrome.py::test_wait*", "tests/e2e/test_e2e_chrome.py::test_cli_browser_lifecycle*", "tests/test_primitives.py::test_event_primitives_reject_negative_budgets*", "tests/test_cli.py::test_connection_failure_exits_1*", "tests/test_cli.py::test_send_failure_exits_1*", "tests/test_cli.py::test_transport_failure_exits_1*"]
 docs = ["docs/PRIMITIVES.md", "docs/VALIDATION.md"]
 expected_proofs = ["junit", "screenshot"]
 
@@ -46,6 +46,34 @@ target = "chrome"
 proof_level = "runtime"
 tests = ["tests/e2e/test_e2e_chrome.py::test_navigate*", "tests/e2e/test_e2e_chrome.py::test_cli_browser_lifecycle*"]
 expected_proofs = ["junit", "screenshot"]
+
+[[scenarios]]
+id = "return-on-same-document-navigation"
+journey = "open-page"
+title = "Return from a same-document navigation without waiting for load"
+ui_text = "A goto that only changes the fragment (SPA hash route) returns as soon as Chrome reports the same-document navigation."
+report_text = "This regression scenario proves in real Chrome that a hash-route goto, such as a Shopware Administration route, no longer waits for a load event that never fires."
+given = "A fixture page is already loaded in Chrome."
+when = "cdpx goto targets the same URL with only a different fragment."
+then = "The command returns promptly with the new URL instead of timing out."
+target = "chrome"
+proof_level = "runtime"
+tests = ["tests/e2e/test_e2e_chrome.py::test_goto*"]
+expected_proofs = ["junit"]
+
+[[scenarios]]
+id = "wait-until-hidden-contract"
+journey = "wait-spa-content"
+title = "Wait until no element matching a selector is rendered"
+ui_text = "cdpx wait --hidden returns once a loader or overlay stops rendering, and fails with exit 1 at the deadline."
+report_text = "This contract scenario proves that wait --hidden polls the rendered state until no match is visible and that a match still rendered at the deadline is an execution error, not a silent success."
+given = "The CDP mock reports a matching element that is rendered, then hidden, or rendered until the deadline."
+when = "cdpx wait <selector> --hidden polls the page."
+then = "The output reports hidden, with whether the match is still attached, once it is gone or stops rendering; a match still rendered at the deadline exits 1."
+target = "cdp-mock"
+proof_level = "contract"
+tests = ["tests/test_cli.py::test_wait_hidden*"]
+expected_proofs = ["junit"]
 
 [[scenarios]]
 id = "wait-for-rendered-state"
@@ -227,7 +255,10 @@ additionally requires a connected element, visible
 ## User journeys
 
 - Open a URL and receive a compact JSON navigation result.
-- Wait for a selector that appears after client-side rendering.
+- Wait for a selector that appears after client-side rendering, or with
+  `--hidden` until a loader or overlay stops rendering.
+- Follow a SPA hash route without waiting for a load event that never
+  fires.
 - Inspect the single assigned target without being able to modify its
   lifecycle.
 
@@ -244,7 +275,8 @@ journeys visible in the browser.
 
 ## Known limitations
 
-The `wait` CLI only tests DOM presence, not visibility or
-interactivity; `scenario wait_visible` covers visibility, while full
-actionability remains verified at `click`/`type` time. Content returned
+By default the `wait` CLI only tests DOM presence, not visibility or
+interactivity; `--hidden` waits for the absence of a rendered match and
+`scenario wait_visible` covers visibility, while full actionability
+remains verified at `click`/`type` time. Content returned
 by the page is untrusted and cannot choose another target.

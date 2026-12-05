@@ -48,6 +48,20 @@ tests = ["tests/test_cli.py::test_type_key_events*", "tests/test_primitives.py::
 expected_proofs = ["junit"]
 
 [[scenarios]]
+id = "hover-trusted-pointer-contract"
+journey = "submit-form"
+title = "Hover an element with the trusted pointer"
+ui_text = "cdpx hover moves the real mouse pointer over an element without pressing any button, and refuses a covered element."
+report_text = "This contract scenario proves that hover emits only a trusted mouseMoved event at the element center after the actionability checks, refuses an element covered by another one, and requires the interaction authority."
+given = "The CDP mock exposes an element rectangle, optionally covered by another element, in sessions of different authorities."
+when = "cdpx hover targets the element."
+then = "Only Input.dispatchMouseEvent mouseMoved is emitted at the center; a covered element and an observation session both exit 1 without any input event."
+target = "cdp-mock"
+proof_level = "contract"
+tests = ["tests/test_cli.py::test_hover*"]
+expected_proofs = ["junit"]
+
+[[scenarios]]
 id = "submit-form-like-user"
 journey = "submit-form"
 title = "Submit a form like a user"
@@ -338,6 +352,7 @@ allowlist.
 - Read the body's or a selector's text without taking a screenshot.
 - Inspect the HTML or count elements for low-cost assertions.
 - Click, type and press keys via Chrome's Input domains.
+- Hover a control to reveal a tooltip or menu without clicking it.
 
 ## Validation
 

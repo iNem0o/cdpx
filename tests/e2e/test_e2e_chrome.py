@@ -1814,7 +1814,7 @@ def test_cockpit_run_view_lists_commands_timeline_and_casts(page, cockpit_report
     proves=["CLI surface and validation matrix render from the embedded payload."],
 )
 def test_cockpit_cli_and_validation_views(page, cockpit_report, evidence_case):
-    """The CLI view lists the 32 real subcommands with their feature
+    """The CLI view lists the 33 real subcommands with their feature
     attachment, and the Validation view renders the capability matrix,
     coverage by module, risks and accepted unknowns."""
     client, _base = page
@@ -3744,6 +3744,12 @@ def test_screenshot_element_and_region_crops_real(page, tmp_path, evidence_case)
         evidence_case.attach_screenshot(card, "element-screenshot")
 
 
+@pytest.mark.scenario(
+    feature="browser-capture-observability",
+    journey="capture-page",
+    scenario_id="browser-capture-observability.prepare-deterministic-capture",
+    proves=["Real Chrome hides, masks and settles animations before a capture."],
+)
 def test_capture_preparation_hides_masks_and_settles_real(page, tmp_path, evidence_case):
     """In real Chrome, hide keeps the layout but makes matches invisible
     (including elements added later), mask paints an opaque box exactly over
@@ -3831,6 +3837,12 @@ assertions:
     assert js.evaluate(c, "String(window.__cdpxSeed)") == "undefined"
 
 
+@pytest.mark.scenario(
+    feature="browser-capture-observability",
+    journey="capture-page",
+    scenario_id="browser-capture-observability.record-screencast-frames",
+    proves=["Real Chrome streams acknowledged JPEG screencast frames until the stop."],
+)
 def test_screencast_records_acknowledged_frames_real(page, tmp_path, evidence_case):
     """Real Chrome keeps pushing frames only because each one is acknowledged
     while cdpx reads the socket: an animated page yields several valid JPEG
@@ -3878,6 +3890,12 @@ def test_wait_hidden_then_hover_real(page):
     )
 
 
+@pytest.mark.scenario(
+    feature="browser-navigation",
+    journey="open-page",
+    scenario_id="browser-navigation.return-on-same-document-navigation",
+    proves=["Real Chrome returns from a hash-route goto without waiting for load."],
+)
 def test_goto_hash_route_returns_without_waiting_for_load_real(page):
     """Regression: a goto that only changes the fragment (SPA hash route,
     e.g. Shopware Administration `#/sw/product/index`) used to wait for a
