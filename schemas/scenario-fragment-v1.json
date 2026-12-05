@@ -191,6 +191,34 @@
         "capture": {"$ref": "#/$defs/capture"}
       }
     },
+    "waitHiddenStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wait_hidden"],
+      "properties": {
+        "wait_hidden": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Wait until no rendered element matches: absent, detached, display/visibility hidden or an empty box."
+        },
+        "label": {"$ref": "#/$defs/label"},
+        "capture": {"$ref": "#/$defs/capture"}
+      }
+    },
+    "hoverStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hover"],
+      "properties": {
+        "hover": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Move the trusted pointer to the element centre; requires interaction authority."
+        },
+        "label": {"$ref": "#/$defs/label"},
+        "capture": {"$ref": "#/$defs/capture"}
+      }
+    },
     "clickStep": {
       "type": "object",
       "additionalProperties": false,
@@ -467,7 +495,9 @@
         {"$ref": "#/$defs/includeStep"},
         {"$ref": "#/$defs/gotoStep"},
         {"$ref": "#/$defs/waitVisibleStep"},
+        {"$ref": "#/$defs/waitHiddenStep"},
         {"$ref": "#/$defs/clickStep"},
+        {"$ref": "#/$defs/hoverStep"},
         {"$ref": "#/$defs/typeStep"},
         {"$ref": "#/$defs/frameTypeStep"},
         {"$ref": "#/$defs/keyStep"},

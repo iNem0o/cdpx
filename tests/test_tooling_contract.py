@@ -224,7 +224,9 @@ def test_release_promotes_candidate_digest_and_never_publishes_python_package():
 SCENARIO_STEP_EXAMPLES: dict[str, dict] = {
     "goto": {"goto": "/product"},
     "wait_visible": {"wait_visible": "#ready"},
+    "wait_hidden": {"wait_hidden": ".sw-loader"},
     "click": {"click": "#buy"},
+    "hover": {"hover": ".sw-help-text"},
     "type": {"type": {"selector": "#password", "secret_ref": "CONTRACT_SECRET"}},
     "frame_type": {
         "frame_type": {

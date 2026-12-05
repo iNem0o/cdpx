@@ -3,9 +3,9 @@ id = "dom-interaction"
 title = "DOM inspection and user actions"
 status = "validated"
 summary = "Read the rendered text/HTML, evaluate JavaScript, count elements and produce trusted user input."
-entrypoints = ["cdpx eval", "cdpx text", "cdpx html", "cdpx count", "cdpx click", "cdpx type", "cdpx key"]
+entrypoints = ["cdpx eval", "cdpx text", "cdpx html", "cdpx count", "cdpx click", "cdpx hover", "cdpx type", "cdpx key"]
 path_globs = ["src/cdpx/primitives/js.py", "src/cdpx/primitives/inputs.py", "tests/fixtures/form.html", "tests/fixtures/interactions-rich.html", "src/cdpx/action_model.py", "tests/test_action_model.py"]
-test_globs = ["tests/test_cli.py::test_eval*", "tests/test_cli.py::test_error_path*", "tests/test_cli.py::test_type_key_events*", "tests/test_primitives.py::test_evaluate*", "tests/test_primitives.py::test_get_text*", "tests/test_primitives.py::test_click*", "tests/test_primitives.py::test_type*", "tests/test_primitives.py::test_press_key*", "tests/e2e/test_e2e_chrome.py::test_form*", "tests/e2e/test_e2e_chrome.py::test_rich_interactions*", "tests/e2e/test_e2e_chrome.py::test_json_endpoint*", "tests/e2e/test_e2e_chrome.py::test_cli_dom_and_keyboard*", "tests/test_action_model.py::*", "tests/test_cli.py::test_invalid_action_argv*"]
+test_globs = ["tests/test_cli.py::test_eval*", "tests/test_cli.py::test_hover*", "tests/e2e/test_e2e_chrome.py::test_wait_hidden_then_hover*", "tests/test_cli.py::test_error_path*", "tests/test_cli.py::test_type_key_events*", "tests/test_primitives.py::test_evaluate*", "tests/test_primitives.py::test_get_text*", "tests/test_primitives.py::test_click*", "tests/test_primitives.py::test_type*", "tests/test_primitives.py::test_press_key*", "tests/e2e/test_e2e_chrome.py::test_form*", "tests/e2e/test_e2e_chrome.py::test_rich_interactions*", "tests/e2e/test_e2e_chrome.py::test_json_endpoint*", "tests/e2e/test_e2e_chrome.py::test_cli_dom_and_keyboard*", "tests/test_action_model.py::*", "tests/test_cli.py::test_invalid_action_argv*"]
 docs = ["docs/PRIMITIVES.md", "HARNESS.md"]
 expected_proofs = ["junit", "screenshot"]
 
@@ -240,6 +240,36 @@ element, or covered center → exit 1 **without** a mouse event. The
 center hit-test doesn't guarantee every business effect: check the
 resulting state with a read/assertion. Mutation is subject to authority
 and to allowed origins.
+
+### `cdpx hover`
+
+Synopsis: `cdpx hover <selector>`
+
+Moves the trusted mouse pointer to the centre of an element with one
+`Input.dispatchMouseEvent` `mouseMoved` (no button pressed), so `:hover`
+styles, `mouseenter`/`mouseover` handlers, menus and tooltips react as they
+do for a user. The element goes through the same actionability probe as
+`click` — attached, visible, stable, non-zero box, centre hit-test — except
+`enabled`: a tooltip often explains why a control is disabled.
+
+Command-specific options:
+
+- `selector` (positional, required): CSS selector of the element to hover.
+
+```bash
+cdpx hover ".sw-help-text"
+```
+
+```json
+{"hovered":true,"selector":".sw-help-text","x":412.5,"y":318.0}
+```
+
+Errors and gotchas: selector not found, hidden, unstable or covered element
+→ exit 1 **without** a mouse event. The pointer stays where it was left: a
+later screenshot keeps the hover state until another `hover` or `click`
+moves it. `hover` requires `interaction` authority, like `click`, and is
+available in `record`, `replay`, `dom-diff`, `emulate` and as a scenario
+`hover` step.
 
 ### `cdpx type`
 

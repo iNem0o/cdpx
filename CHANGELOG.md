@@ -51,6 +51,15 @@ cdpx uses semantic versioning.
   commands; `SecureArtifactWriter.write_bytes(defer_manifest=True)`,
   `flush_manifest()` and `discard()` support bursts of artifacts.
 
+- `cdpx hover <selector>` moves the trusted pointer to an element centre
+  (one `mouseMoved`, same actionability as `click` except `enabled`,
+  `interaction` authority) and `cdpx wait <selector> --hidden` waits until
+  no rendered element matches. Both are part of the composed action
+  language (`hover <selector>`, `wait <selector> --hidden`), so `record`,
+  `replay`, `dom-diff` and `emulate` accept them, and scenarios gain
+  `hover` and `wait_hidden` steps. Existing `cdpx.record/v2` journals are
+  unchanged and still replay.
+
 ### Changed
 
 - Registered-secret redaction is now exact-value. A secret of 16 characters

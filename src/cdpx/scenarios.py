@@ -23,6 +23,7 @@ from cdpx.action_model import (
     ClickAction,
     EvalAction,
     GotoAction,
+    HoverAction,
     KeyAction,
     TypeAction,
     ViewportAction,
@@ -58,7 +59,9 @@ from cdpx.security import (
 STEP_ACTIONS = {
     "goto",
     "wait_visible",
+    "wait_hidden",
     "click",
+    "hover",
     "type",
     "frame_type",
     "key",
@@ -79,6 +82,7 @@ STEP_KEYS = STEP_ACTIONS | {"label", "capture"}
 #: static plan never under-reports what ``scenario run`` will require.
 STEP_AUTHORITY = {
     "click": "interaction",
+    "hover": "interaction",
     "type": "interaction",
     "frame_type": "interaction",
     "key": "interaction",
@@ -275,7 +279,7 @@ class Scenario:
 class ScenarioOperation:
     step: ScenarioStep
     action: BrowserAction | None = None
-    wait_kind: Literal["visible", "text", "delay"] | None = None
+    wait_kind: Literal["visible", "hidden", "text", "delay"] | None = None
     selector: str | None = None
     expected: str | None = None
     delay_ms: int = 0
@@ -1374,7 +1378,7 @@ def _validate_step_value(verb: str, value: Any, prefix: str) -> None:
             raise ScenarioUsageError(f"{prefix}{verb}.expression must be a non-empty string")
         if "export" in value and not isinstance(value["export"], bool):
             raise ScenarioUsageError(f"{prefix}{verb}.export must be boolean")
-    elif verb in {"goto", "wait_visible", "click", "key", "eval"}:
+    elif verb in {"goto", "wait_visible", "wait_hidden", "click", "hover", "key", "eval"}:
         if not isinstance(value, str) or not value:
             raise ScenarioUsageError(f"{prefix}{verb} must be a non-empty string")
     elif verb == "wait_text":
@@ -1577,6 +1581,10 @@ def prepare(scenario: Scenario, context: OrchestrationContext) -> PreparedScenar
             )
         elif step.verb == "wait_visible":
             operation = ScenarioOperation(step, wait_kind="visible", selector=step.value)
+        elif step.verb == "wait_hidden":
+            operation = ScenarioOperation(step, wait_kind="hidden", selector=step.value)
+        elif step.verb == "hover":
+            operation = ScenarioOperation(step, action=HoverAction(step.value))
         elif step.verb == "wait_text":
             selector, expected = step.value
             operation = ScenarioOperation(
@@ -1736,6 +1744,8 @@ def _run_operation(
         )
     if operation.wait_kind == "visible" and operation.selector is not None:
         return nav.wait_for_visible(client, operation.selector, timeout=timeout)
+    if operation.wait_kind == "hidden" and operation.selector is not None:
+        return nav.wait_for_hidden(client, operation.selector, timeout=timeout)
     if (
         operation.wait_kind == "text"
         and operation.selector is not None

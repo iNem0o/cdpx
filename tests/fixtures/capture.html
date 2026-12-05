@@ -11,6 +11,9 @@
     .toast { position: fixed; right: 16px; top: 16px; width: 180px; height: 40px; background: #333; color: #fff; }
     @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
     #spinner { position: absolute; left: 320px; top: 30px; width: 40px; height: 40px; background: #c33; animation: spin 1s linear infinite; }
+    #help { position: absolute; left: 500px; top: 30px; width: 80px; height: 30px; background: #ddd; }
+    #help:hover { background: rgb(1, 2, 3); }
+    #loader { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); }
     #avatar { position: absolute; left: 400px; top: 30px; width: 64px; height: 64px; background: #fc0; }
   </style>
 </head>
@@ -20,12 +23,18 @@
   <div class="toast">Saved</div>
   <div id="spinner"></div>
   <div id="avatar">JD</div>
+  <button id="help" disabled>Help</button>
+  <div id="loader"></div>
   <p id="rendered-at"></p>
   <p id="seed"></p>
   <div id="spacer"></div>
   <script>
     document.getElementById("rendered-at").textContent = new Date().toISOString();
     document.getElementById("seed").textContent = String(window.__cdpxSeed);
+    document.getElementById("help").addEventListener("mouseenter", () => {
+      document.body.dataset.tooltip = "shown";
+    });
+    setTimeout(() => { document.getElementById("loader").style.display = "none"; }, 1500);
   </script>
 </body>
 </html>

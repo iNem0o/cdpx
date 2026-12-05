@@ -60,7 +60,7 @@ Choose the lowest level covering the complete task:
 
 - `observation`: navigation, waits, DOM reads, capture, console, network,
   metrics, SEO, accessibility and coverage.
-- `interaction`: observation plus click, type, key and equivalent composed
+- `interaction`: observation plus click, hover, type, key and equivalent composed
   actions.
 - `privileged`: interaction plus eval, cookies, storage, profiler,
   interception, emulation and scenario capture preparation (`hide`, `mask`,

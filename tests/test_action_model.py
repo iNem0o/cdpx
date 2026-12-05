@@ -6,6 +6,7 @@ from cdpx.action_model import (
     ClickAction,
     EvalAction,
     GotoAction,
+    HoverAction,
     KeyAction,
     TypeAction,
     ViewportAction,
@@ -21,6 +22,8 @@ from cdpx.action_model import (
         (["goto", "http://site.test/"], GotoAction("http://site.test/")),
         (["wait", "#ready"], WaitAction("#ready")),
         (["click", "#submit"], ClickAction("#submit")),
+        (["hover", ".help"], HoverAction(".help")),
+        (["wait", ".loader", "--hidden"], WaitAction(".loader", state="hidden")),
         (["type", "#name", "Ada"], TypeAction("#name", "Ada")),
         (["type", "#name", "Ada", "--clear"], TypeAction("#name", "Ada", clear=True)),
         (
@@ -44,7 +47,15 @@ def test_action_model_round_trips_cli_argv(argv, expected):
 
 @pytest.mark.parametrize(
     "argv",
-    [[], ["shell", "rm", "-rf"], ["click"], ["type", "#field", "value", "--unknown"]],
+    [
+        [],
+        ["shell", "rm", "-rf"],
+        ["click"],
+        ["type", "#field", "value", "--unknown"],
+        ["hover"],
+        ["hover", "#a", "#b"],
+        ["wait", "#a", "--visible"],
+    ],
 )
 def test_action_model_rejects_ambiguous_or_unknown_argv(argv):
     with pytest.raises(ValueError, match="supported action|missing action"):

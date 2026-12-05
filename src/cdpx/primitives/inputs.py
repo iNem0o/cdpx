@@ -240,6 +240,38 @@ def _prepare_text_input(
         raise ElementNotFound(f"selector not found or selection not possible: {selector}")
 
 
+def hover(
+    client: CDPClient,
+    selector: str,
+    *,
+    remaining: Callable[[], float] | None = None,
+) -> dict:
+    """Move the trusted mouse pointer to the element centre (``:hover``,
+    ``mouseenter``/``mouseover``, tooltips) without pressing a button.
+
+    The element must be attached, visible, stable and receive events at its
+    centre; unlike a click it may be disabled, since tooltips often explain
+    why a control is disabled.
+    """
+    state = _probe_actionability(client, selector, remaining=remaining)
+    _require_attached(state, selector)
+    for field, message in _FAILURE_MESSAGES:
+        if field != "enabled" and not state[field]:
+            raise ElementNotInteractable(f"{message}: {selector}")
+    rect = state["rect"]
+    if not isinstance(rect, dict):
+        raise ElementNotInteractable(f"element not visible: {selector}")
+    x = rect["x"] + rect["width"] / 2
+    y = rect["y"] + rect["height"] / 2
+    _send(
+        client,
+        "Input.dispatchMouseEvent",
+        {"type": "mouseMoved", "x": x, "y": y, "button": "none"},
+        remaining=remaining,
+    )
+    return {"hovered": True, "selector": selector, "x": x, "y": y}
+
+
 def click(
     client: CDPClient,
     selector: str,

@@ -87,7 +87,10 @@ def cmd_goto(args) -> None:
 
 def cmd_wait(args) -> None:
     with _client(args) as c:
-        result = nav.wait_for(c, args.options.selector, timeout=args.options.timeout)
+        if args.options.hidden:
+            result = nav.wait_for_hidden(c, args.options.selector, timeout=args.options.timeout)
+        else:
+            result = nav.wait_for(c, args.options.selector, timeout=args.options.timeout)
         _assert_session_current(args, c)
         _out(args, result)
 
@@ -183,6 +186,13 @@ def cmd_click(args) -> None:
         _out(args, result)
 
 
+def cmd_hover(args) -> None:
+    with _client(args) as c:
+        result = inputs.hover(c, args.options.selector)
+        _assert_session_current(args, c)
+        _out(args, result)
+
+
 def cmd_type(args) -> None:
     text = _resolve_sensitive_value(
         args,
@@ -229,6 +239,11 @@ def register_commands(
 
     parser = sub.add_parser("wait", help="wait for a CSS selector")
     parser.add_argument("selector")
+    parser.add_argument(
+        "--hidden",
+        action="store_true",
+        help="wait until no rendered element matches (spinner, overlay, toast)",
+    )
     parser.set_defaults(func=cmd_wait)
 
     parser = sub.add_parser("eval", help="evaluate JS in the page")
@@ -259,6 +274,10 @@ def register_commands(
     parser = sub.add_parser("click", help="click an element (Input domain)")
     parser.add_argument("selector")
     parser.set_defaults(func=cmd_click)
+
+    parser = sub.add_parser("hover", help="move the trusted pointer over an element")
+    parser.add_argument("selector")
+    parser.set_defaults(func=cmd_hover)
 
     parser = sub.add_parser("type", help="type text into a field")
     parser.add_argument("selector")

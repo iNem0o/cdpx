@@ -5,7 +5,7 @@ status = "validated"
 summary = "Inspect the assigned target, open pages, and wait for deterministic browser states before reading or acting."
 entrypoints = ["cdpx tabs", "cdpx version", "cdpx goto", "cdpx wait"]
 path_globs = ["src/cdpx/discovery.py", "src/cdpx/client.py", "src/cdpx/primitives/nav.py", "tests/test_discovery_and_client.py", "tests/fixtures/index.html", "tests/fixtures/spa.html", "src/cdpx/cdp_types.py"]
-test_globs = ["tests/test_discovery_and_client.py::*", "tests/test_primitives.py::test_navigate*", "tests/test_primitives.py::test_wait*", "tests/test_cli.py::test_tabs*", "tests/test_cli.py::test_goto*", "tests/e2e/test_e2e_chrome.py::test_navigate*", "tests/e2e/test_e2e_chrome.py::test_wait*", "tests/e2e/test_e2e_chrome.py::test_cli_browser_lifecycle*", "tests/test_primitives.py::test_event_primitives_reject_negative_budgets*", "tests/test_cli.py::test_connection_failure_exits_1*", "tests/test_cli.py::test_send_failure_exits_1*", "tests/test_cli.py::test_transport_failure_exits_1*"]
+test_globs = ["tests/test_cli.py::test_wait_hidden*", "tests/test_discovery_and_client.py::*", "tests/test_primitives.py::test_navigate*", "tests/test_primitives.py::test_wait*", "tests/test_cli.py::test_tabs*", "tests/test_cli.py::test_goto*", "tests/e2e/test_e2e_chrome.py::test_navigate*", "tests/e2e/test_e2e_chrome.py::test_wait*", "tests/e2e/test_e2e_chrome.py::test_cli_browser_lifecycle*", "tests/test_primitives.py::test_event_primitives_reject_negative_budgets*", "tests/test_cli.py::test_connection_failure_exits_1*", "tests/test_cli.py::test_send_failure_exits_1*", "tests/test_cli.py::test_transport_failure_exits_1*"]
 docs = ["docs/PRIMITIVES.md", "docs/VALIDATION.md"]
 expected_proofs = ["junit", "screenshot"]
 
@@ -176,7 +176,7 @@ following action.
 
 ### `cdpx wait`
 
-Synopsis: `cdpx wait <selector>`
+Synopsis: `cdpx wait <selector> [--hidden]`
 
 Waits for a CSS selector to exist in the DOM, via lightweight polling
 (`Runtime.evaluate`, with no residual state injected into the page).
@@ -189,17 +189,29 @@ Command-specific options:
 
 - `selector` (positional, required): CSS selector to wait for. The
   maximum delay comes from the global `--timeout` option (default 15s).
+- `--hidden`: wait instead until no **rendered** element matches: the first
+  match is absent, detached, `display:none`, `visibility:hidden`/`collapse`
+  or has an empty box. Use it for spinners, overlays and toasts before a
+  capture or a click.
 
 ```bash
 cdpx wait "#late-content"
+cdpx wait ".sw-loader" --hidden
 ```
 
 ```json
 {"found":true,"selector":"#late-content","elapsed_ms":312.4}
+{"hidden":true,"selector":".sw-loader","attached":false,"elapsed_ms":640.2}
 ```
 
+`attached` tells whether the element still exists (hidden) or is gone.
+`wait <selector> --hidden` is also accepted by `record`/`replay` and the
+other composed actions, and as the `wait_hidden` scenario step.
+
 Errors and gotchas: selector still absent at the deadline → exit 1
-with a diagnostic on stderr (`selector not found after Ns`). `wait`
+with a diagnostic on stderr (`selector not found after Ns`); with
+`--hidden`, a match still rendered at the deadline → exit 1
+(`selector still visible after Ns`). `wait`
 tests for existence in the DOM, not visibility: an element that is
 present but `display:none` is considered found. Always quote the
 selector (`"#id"`) to keep the shell from interpreting `#` as a

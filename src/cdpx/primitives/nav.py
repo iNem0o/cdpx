@@ -140,3 +140,40 @@ def wait_for_visible(
         if time.monotonic() >= deadline:
             raise CDPTimeout(f"selector not visible after {timeout}s: {selector}")
         time.sleep(poll)
+
+
+def wait_for_hidden(
+    client: CDPClient,
+    selector: str,
+    timeout: float = 10.0,
+    poll: float = 0.05,
+) -> dict:
+    """Waits until no rendered element matches: absent, detached,
+    display/visibility hidden or an empty box (spinners, overlays, toasts)."""
+    expr = (
+        "(() => {"
+        f"const el = document.querySelector({json.dumps(selector)});"
+        'if (!el || !el.isConnected) return "absent";'
+        "const style = window.getComputedStyle(el);"
+        'if (style.display === "none" || '
+        'style.visibility === "hidden" || '
+        'style.visibility === "collapse") return "hidden";'
+        "const rect = el.getBoundingClientRect();"
+        'return rect.width > 0 && rect.height > 0 ? "visible" : "hidden";'
+        "})() /* __cdpx_hidden */"
+    )
+    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    while True:
+        res = client.send("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+        state = res.get("result", {}).get("value")
+        if state in {"absent", "hidden"}:
+            return {
+                "hidden": True,
+                "selector": selector,
+                "attached": state == "hidden",
+                "elapsed_ms": round((time.monotonic() - started) * 1000, 1),
+            }
+        if time.monotonic() >= deadline:
+            raise CDPTimeout(f"selector still visible after {timeout}s: {selector}")
+        time.sleep(poll)

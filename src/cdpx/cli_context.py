@@ -37,6 +37,7 @@ class CommandOptions:
     url: str | None = None
     wait: NavigationWait = "load"
     selector: str | None = None
+    hidden: bool = False
     expression: str | None = None
     expression_file: str | None = None
     expression_stdin: bool = False
@@ -106,6 +107,7 @@ class CommandOptions:
             url=cast(str | None, values.get("url")),
             wait=_navigation_wait(values.get("wait", "load")),
             selector=cast(str | None, values.get("selector")),
+            hidden=bool(values.get("hidden", False)),
             expression=cast(str | None, values.get("expression")),
             expression_file=cast(str | None, values.get("expression_file")),
             expression_stdin=bool(values.get("expression_stdin", False)),

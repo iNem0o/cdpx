@@ -3597,3 +3597,32 @@ def test_weak_secret_never_leaks_nor_corrupts_evidence_paths(mock, tmp_path, mon
     assert "shopware" not in rendered
     stored = (Path(result["evidence_dir"]) / "scenario-result.json").read_text(encoding="utf-8")
     assert "shopware" not in stored.replace("shopware-rag-poc", "")
+
+
+def test_scenario_hover_and_wait_hidden_steps(mock, tmp_path):
+    """hover is a trusted interaction step; wait_hidden waits for a spinner
+    or overlay to go away within the scenario timeout."""
+    mock.on_eval("__cdpx_hidden", "visible", "hidden")
+    mock.on_eval("getBoundingClientRect", json.dumps({"x": 0, "y": 0, "width": 10, "height": 10}))
+    scenario = scenarios.parse(
+        {
+            "name": "tooltip",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"goto": "/admin"},
+                {"wait_hidden": ".sw-loader"},
+                {"hover": ".sw-help-text", "capture": ["screenshot"]},
+            ],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "pass", result["findings"]
+    assert result["steps"][1]["result"]["hidden"] is True
+    assert result["steps"][1]["result"]["attached"] is True
+    assert result["steps"][2]["result"]["hovered"] is True
+    assert [e["type"] for e in mock.commands_for("Input.dispatchMouseEvent")] == ["mouseMoved"]
+    plan = scenarios.validation_result(scenario)
+    assert plan["required_authority"] == "interaction"

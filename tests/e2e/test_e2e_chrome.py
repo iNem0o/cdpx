@@ -1831,10 +1831,10 @@ def test_cockpit_cli_and_validation_views(page, cockpit_report, evidence_case):
         " body: document.querySelector('#app tbody').textContent,"
         " mapped: !!document.querySelector('#app tbody a[href=\"#/features/demo-checkout\"]')})",
     )
-    #: the CLI contract (32 real subcommands, extracted from the real
+    #: the CLI contract (33 real subcommands, extracted from the real
     #: binary's help) is visible as-is in the cockpit
-    assert cli_view["rows"] == 32
-    assert "32 cdpx subcommands" in cli_view["intro"]
+    assert cli_view["rows"] == 33
+    assert "33 cdpx subcommands" in cli_view["intro"]
     assert "cdpx goto" in cli_view["body"] and "cdpx tabs" in cli_view["body"]
     #: each entrypoint shows its attachment: link to the feature when it
     #: exists, explicit mention otherwise
@@ -3855,6 +3855,27 @@ def test_screencast_records_acknowledged_frames_real(page, tmp_path, evidence_ca
     assert first.read_bytes().startswith(b"\xff\xd8")
     c.settle(0.3)
     assert len(list((writer.run_dir / "motion").glob("frame-*"))) == manifest["frame_count"]
+
+
+def test_wait_hidden_then_hover_real(page):
+    """In real Chrome, wait --hidden returns once the overlay stops
+    rendering, after which hover reaches a disabled control: `:hover` styles
+    and mouseenter handlers react to the trusted pointer."""
+    from cdpx.primitives import inputs
+
+    c, base = page
+    nav.navigate(c, f"{base}/capture.html")
+    with pytest.raises(inputs.ElementNotInteractable, match="covered"):
+        inputs.hover(c, "#help")
+    hidden = nav.wait_for_hidden(c, "#loader", timeout=5)
+    assert hidden["hidden"] is True and hidden["attached"] is True
+    assert hidden["elapsed_ms"] > 0
+    result = inputs.hover(c, "#help")
+    assert result["hovered"] is True
+    assert js.evaluate(c, "document.body.dataset.tooltip") == "shown"
+    assert js.evaluate(c, "getComputedStyle(document.querySelector('#help')).backgroundColor") == (
+        "rgb(1, 2, 3)"
+    )
 
 
 def test_json_endpoint_reachable_from_page(page):
