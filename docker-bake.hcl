@@ -1,5 +1,5 @@
 variable "VERSION" {
-  default = "0.3.1"
+  default = "0.4.0"
 }
 
 variable "REVISION" {
