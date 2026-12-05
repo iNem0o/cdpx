@@ -30,6 +30,36 @@
           "maxItems": 20,
           "items": {"type": "string", "minLength": 1},
           "description": "Bounded continue, block, or status rules applied around scenario goto and click steps."
+        },
+        "clock": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "Deterministic time for every journey document; requires privileged authority.",
+          "properties": {
+            "frozen_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "ISO 8601 instant with an explicit offset; new Date(), Date() and Date.now() return it."
+            },
+            "timezone": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){0,2}$",
+              "description": "IANA time zone applied through Emulation.setTimezoneOverride."
+            }
+          }
+        },
+        "init_scripts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "description": "UTF-8 scripts (at most 1,000,000 bytes each), relative to the scenario file and confined to the scenario root, run before page scripts of every journey document; requires privileged authority.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!/)(?![A-Za-z]:[\\\\/])(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*[?*\\[\\]{}]).+$"
+          }
         }
       }
     },

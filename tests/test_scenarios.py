@@ -305,6 +305,92 @@ def test_scenario_viewport_step_applies_device_metrics(mock, tmp_path):
     ]
 
 
+def test_scenario_structured_screenshots_crop_elements_and_regions(mock, tmp_path):
+    """A checkpoint can keep several crops: an element with padding and a
+    document region. The first screenshot keeps the historical file name,
+    the next ones are numbered, and every crop records its region."""
+    scenario = scenarios.parse(
+        {
+            "name": "doc_captures",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {
+                    "label": "rules",
+                    "goto": "/admin",
+                    "capture": [
+                        {"screenshot": {"selector": "#rule-builder", "padding": 8}},
+                        {"screenshot": {"clip": {"x": 0, "y": 0, "width": 640, "height": 400}}},
+                        "screenshot",
+                    ],
+                }
+            ],
+            "artifacts": [{"screenshot": {"full_page": True}}],
+        }
+    )
+
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+
+    assert result["verdict"] == "pass", result["findings"]
+    shots = [artifact for artifact in result["artifacts"] if artifact["type"] == "screenshot"]
+    assert [Path(shot["path"]).name for shot in shots] == [
+        "000-rules-screenshot.png",
+        "000-rules-screenshot-2.png",
+        "000-rules-screenshot-3.png",
+        "final-screenshot.png",
+    ]
+    assert shots[0]["selector"] == "#rule-builder" and shots[0]["padding"] == 8
+    assert shots[0]["clip"] == {"x": 2.0, "y": 12.0, "width": 116.0, "height": 66.0}
+    assert shots[1]["clip"] == {"x": 0.0, "y": 0.0, "width": 640.0, "height": 400.0}
+    assert "clip" not in shots[2] and shots[3]["full_page"] is True
+    captures = mock.commands_for("Page.captureScreenshot")
+    assert [("clip" in params) for params in captures] == [True, True, False, False]
+    assert captures[3]["captureBeyondViewport"] is True
+
+
+def test_scenario_missing_screenshot_element_is_an_artifact_finding(mock, tmp_path):
+    mock.on_eval(
+        "__cdpx_capture_geometry",
+        json.dumps({"viewport": {"x": 0, "y": 0, "width": 8, "height": 6}, "found": False}),
+    )
+    scenario = scenarios.parse(
+        {
+            "name": "missing_crop",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"goto": "/", "capture": [{"screenshot": {"selector": "#gone"}}]}],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "fail"
+    assert result["findings"][0]["code"] == "artifact_failed"
+    assert "selector not found" in result["findings"][0]["message"]
+
+
+def test_structured_screenshot_stays_forbidden_after_frame_type():
+    with pytest.raises(scenarios.ScenarioUsageError, match="screenshot forbidden"):
+        scenarios.parse(
+            {
+                "name": "psp",
+                "context": {"base_url": "https://shop.test"},
+                "steps": [
+                    {
+                        "frame_type": {
+                            "selector": "iframe",
+                            "frame_origin": "https://psp.test",
+                            "secret_ref": "CARD",
+                        }
+                    },
+                    {"wait_ms": 0, "capture": [{"screenshot": {"selector": "#ok"}}]},
+                ],
+            }
+        )
+
+
 def test_parse_rejects_unknown_viewport_profile():
     with pytest.raises(scenarios.ScenarioUsageError, match="viewport"):
         scenarios.parse(
@@ -2929,3 +3015,652 @@ steps:
     assert output.out == ""
     assert "--max-actions budget exceeded: 2 > 1" in output.err
     assert mock.commands == []
+
+
+def _style_specs(mock) -> list[dict]:
+    specs = []
+    for params in mock.commands_for("Runtime.evaluate"):
+        expression = params["expression"]
+        if "__cdpx_capture_style" in expression:
+            start = expression.index("const spec = ") + len("const spec = ")
+            specs.append(json.loads(expression[start : expression.index(";\n", start)]))
+    return specs
+
+
+def test_scenario_capture_preparation_steps_hide_mask_and_settle(mock, tmp_path):
+    """hide/mask/disable_animations send closed, data-only templates: the
+    selectors and the colour travel as JSON, never as script source."""
+    mock.on_eval("__cdpx_capture_style", json.dumps({"matched": 2}))
+    scenario = scenarios.parse(
+        {
+            "name": "deterministic_capture",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"goto": "/admin"},
+                {"hide": [".sw-notification-center", "#banner"]},
+                {"mask": ".sw-avatar"},
+                {"mask": {"selectors": ["[data-relative-date]"], "color": "#000"}},
+                {"disable_animations": True, "capture": ["screenshot"]},
+            ],
+        }
+    )
+
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+
+    assert result["verdict"] == "pass", result["findings"]
+    assert _style_specs(mock) == [
+        {"kind": "hide", "selectors": [".sw-notification-center", "#banner"], "color": "#FF00FF"},
+        {"kind": "mask", "selectors": [".sw-avatar"], "color": "#FF00FF"},
+        {"kind": "mask", "selectors": ["[data-relative-date]"], "color": "#000"},
+        {"kind": "disable_animations", "selectors": [], "color": "#FF00FF"},
+    ]
+    assert result["steps"][1]["result"] == {"kind": "hide", "matched": 2, "selectors": 2}
+    assert result["steps"][3]["result"]["color"] == "#000"
+    assert result["steps"][4]["result"] == {"kind": "disable_animations", "matched": 2}
+
+
+def test_scenario_capture_preparation_failure_is_a_step_failure(mock, tmp_path):
+    mock.on_eval(
+        "__cdpx_capture_style",
+        {"raw": {"exceptionDetails": {"text": "SyntaxError: invalid selector"}}},
+    )
+    scenario = scenarios.parse(
+        {
+            "name": "bad_selector",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"hide": "div:::nope"}, {"goto": "/never"}],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "fail"
+    assert result["steps"][0]["ok"] is False and len(result["steps"]) == 1
+    assert mock.commands_for("Page.navigate") == []
+
+
+@pytest.mark.parametrize(
+    ("step", "message"),
+    [
+        ({"hide": []}, "non-empty"),
+        ({"hide": ["a { color: red"]}, "unsupported character"),
+        ({"hide": ["a"] * 51}, "at most 50"),
+        ({"mask": {"selectors": ["a"], "color": "red"}}, "#RGB"),
+        ({"mask": {"selectors": ["a"], "opacity": 1}}, "unknown field"),
+        ({"disable_animations": False}, "must be true"),
+    ],
+)
+def test_parse_rejects_invalid_capture_preparation(step, message):
+    with pytest.raises(scenarios.ScenarioUsageError, match=message):
+        scenarios.parse(
+            {"name": "bad", "context": {"base_url": "http://shop.test"}, "steps": [step]}
+        )
+
+
+def test_scenario_capture_preparation_requires_privileged_before_cdp(
+    mock, cli_manifest, capsys, tmp_path
+):
+    """Rewriting the page presentation is refused to an interaction session
+    before any CDP effect, and `scenario validate` announces privileged."""
+    import dataclasses
+
+    from cdpx.session import write_manifest
+
+    mock.cli_manifest = dataclasses.replace(cli_manifest, authority="interaction")
+    mock.cli_manifest_path = write_manifest(mock.cli_manifest)
+    scenario = tmp_path / "scenario.yml"
+    scenario.write_text(
+        """
+name: hide_banner
+context:
+  base_url: http://shop.test
+steps:
+  - goto: /
+  - hide: ["#banner"]
+""",
+        encoding="utf-8",
+    )
+    code, _, err = run_cli(mock, capsys, "scenario", "run", str(scenario))
+    assert code == 1 and "requires privileged" in err
+    assert mock.commands_for("Page.navigate") == []
+    assert main(["scenario", "validate", str(scenario)]) == 0
+    assert json.loads(capsys.readouterr().out)["required_authority"] == "privileged"
+
+
+def _write_clock_scenario(tmp_path, extra_context: str = "") -> Path:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "seed.js").write_text(
+        "window.__cdpxSeed = 42; /* init-script-canary-8812 */\n", encoding="utf-8"
+    )
+    entrypoint = tmp_path / "scenario.yml"
+    entrypoint.write_text(
+        f"""
+schema: cdpx.scenario/v1
+name: frozen_docs
+context:
+  base_url: http://shop.test
+  clock:
+    frozen_at: "2026-03-01T09:30:00+01:00"
+    timezone: Europe/Paris
+  init_scripts: [scripts/seed.js]{extra_context}
+steps:
+  - goto: /admin
+""",
+        encoding="utf-8",
+    )
+    return entrypoint
+
+
+def test_frozen_clock_and_init_scripts_wrap_every_document(mock, tmp_path):
+    """The clock and init scripts are registered before the first navigation,
+    in declared order, and removed before the run reports; outputs carry the
+    script path and SHA-256, never its source."""
+    entrypoint = _write_clock_scenario(tmp_path)
+    scenario = scenarios.load(entrypoint, root=tmp_path)
+
+    assert scenario.clock is not None and scenario.clock.epoch_ms == 1772353800000
+    assert [dependency.kind for dependency in scenario.composition.dependencies] == [
+        "scenario",
+        "init_script",
+    ]
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path / "evidence", settle=0, context=orchestration()
+        )
+
+    assert result["verdict"] == "pass", result["findings"]
+    methods = [method for _target, method, _params in mock.commands]
+    first_navigation = methods.index("Page.navigate")
+    registrations = [
+        index
+        for index, method in enumerate(methods)
+        if method == "Page.addScriptToEvaluateOnNewDocument"
+    ]
+    assert len(registrations) == 2 and max(registrations) < first_navigation
+    assert methods.index("Emulation.setTimezoneOverride") < first_navigation
+    assert mock.commands_for("Emulation.setTimezoneOverride") == [{"timezoneId": "Europe/Paris"}]
+    sources = [p["source"] for p in mock.commands_for("Page.addScriptToEvaluateOnNewDocument")]
+    assert "const frozen = 1772353800000;" in sources[0]
+    assert "init-script-canary-8812" in sources[1]
+    removals = mock.commands_for("Page.removeScriptToEvaluateOnNewDocument")
+    removed = [params["identifier"] for params in removals]
+    assert sorted(removed) == ["SCRIPT-1", "SCRIPT-2"] and mock.new_document_scripts == {}
+    assert result["clock"] == {"frozen_at": "2026-03-01T09:30:00+01:00", "timezone": "Europe/Paris"}
+    assert result["init_scripts"][0]["path"] == "scripts/seed.js"
+    assert len(result["init_scripts"][0]["sha256"]) == 64
+    assert "init-script-canary-8812" not in json.dumps(result)
+    assert scan_canaries(result["evidence_dir"], ["init-script-canary-8812"]) == []
+
+
+def test_init_script_registrations_are_removed_when_a_step_fails(mock, tmp_path):
+    entrypoint = _write_clock_scenario(tmp_path)
+    mock.fail_on("Page.navigate")
+    scenario = scenarios.load(entrypoint, root=tmp_path)
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path / "evidence", settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "fail"
+    assert mock.new_document_scripts == {}
+
+
+def test_scenario_validate_reports_clock_scripts_and_privileged(tmp_path, capsys):
+    entrypoint = _write_clock_scenario(tmp_path)
+    assert main(["scenario", "validate", str(entrypoint)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["required_authority"] == "privileged"
+    assert result["clock"]["timezone"] == "Europe/Paris"
+    assert result["init_scripts"][0]["path"] == "scripts/seed.js"
+    assert result["dependencies"][1]["kind"] == "init_script"
+    assert "init-script-canary-8812" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    ("context", "message"),
+    [
+        ({"clock": {}}, "frozen_at and/or timezone"),
+        ({"clock": {"frozen_at": "2026-03-01T09:30:00"}}, "explicit offset"),
+        ({"clock": {"frozen_at": "yesterday"}}, "ISO 8601"),
+        ({"clock": {"timezone": "Paris; drop"}}, "IANA"),
+        ({"clock": {"speed": 2}}, "unknown field"),
+        ({"init_scripts": ["seed.js"]}, "requires the scenario compiler"),
+    ],
+)
+def test_parse_rejects_invalid_clock_and_raw_init_scripts(context, message):
+    with pytest.raises(scenarios.ScenarioUsageError, match=message):
+        scenarios.parse(
+            {
+                "name": "bad_clock",
+                "context": {"base_url": "http://shop.test", **context},
+                "steps": [{"goto": "/"}],
+            }
+        )
+
+
+def test_yaml_timestamp_frozen_at_is_accepted(tmp_path):
+    entrypoint = tmp_path / "scenario.yml"
+    entrypoint.write_text(
+        """
+name: yaml_timestamp
+context:
+  base_url: http://shop.test
+  clock: {frozen_at: 2026-03-01T08:30:00Z}
+steps:
+  - goto: /
+""",
+        encoding="utf-8",
+    )
+    assert scenarios.load(entrypoint, root=tmp_path).clock.epoch_ms == 1772353800000
+
+
+@pytest.mark.parametrize(
+    ("paths", "message"),
+    [
+        ("[/etc/passwd]", "absolute init script forbidden"),
+        ("[../outside.js]", "escapes scenario root"),
+        ("['scripts/*.js']", "glob init script forbidden"),
+        ("[https://cdn.test/a.js]", "remote init script forbidden"),
+        ("[missing.js]", "unreadable init script"),
+        ("[empty.js]", "init script is empty"),
+        ("[seed.js, seed.js]", "same script twice"),
+        ("[]", "non-empty list"),
+    ],
+)
+def test_compiler_confines_init_scripts(tmp_path, paths, message):
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "outside.js").write_text("1", encoding="utf-8")
+    (root / "seed.js").write_text("1", encoding="utf-8")
+    (root / "empty.js").write_text("  \n", encoding="utf-8")
+    entrypoint = root / "scenario.yml"
+    entrypoint.write_text(
+        f"name: confined\ncontext:\n  base_url: http://shop.test\n  init_scripts: {paths}\n"
+        "steps:\n  - goto: /\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(scenarios.ScenarioUsageError, match=message):
+        scenarios.load(entrypoint, root=root)
+
+
+def test_compiler_bounds_init_script_size(tmp_path, monkeypatch):
+    monkeypatch.setattr(scenario_compiler, "MAX_INIT_SCRIPT_BYTES", 8)
+    (tmp_path / "big.js").write_text("x" * 9, encoding="utf-8")
+    entrypoint = tmp_path / "scenario.yml"
+    entrypoint.write_text(
+        "name: big\ncontext:\n  base_url: http://shop.test\n  init_scripts: [big.js]\n"
+        "steps:\n  - goto: /\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(scenarios.ScenarioUsageError, match="exceeds 8 bytes"):
+        scenarios.load(entrypoint, root=tmp_path)
+
+
+def test_document_preparation_requires_privileged_before_cdp(mock, cli_manifest, capsys, tmp_path):
+    import dataclasses
+
+    from cdpx.session import write_manifest
+
+    mock.cli_manifest = dataclasses.replace(cli_manifest, authority="interaction")
+    mock.cli_manifest_path = write_manifest(mock.cli_manifest)
+    entrypoint = tmp_path / "scenario.yml"
+    entrypoint.write_text(
+        "name: clock\ncontext:\n  base_url: http://shop.test\n"
+        "  clock: {frozen_at: '2026-03-01T08:30:00Z'}\nsteps:\n  - goto: /\n",
+        encoding="utf-8",
+    )
+    code, _, err = run_cli(mock, capsys, "scenario", "run", str(entrypoint))
+    assert code == 1 and "requires privileged" in err
+    assert mock.commands_for("Page.addScriptToEvaluateOnNewDocument") == []
+    assert mock.commands_for("Page.navigate") == []
+
+
+def test_scenario_screencast_writes_acknowledged_frames_and_manifest(mock, tmp_path):
+    """Every Page.screencastFrame is written and acknowledged as soon as it is
+    read; the stop step publishes a manifest and an ffmpeg concat list, and
+    frames stay opaque while the manifest is internal."""
+    mock.screencast_frames = 4
+    scenario = scenarios.parse(
+        {
+            "name": "motion",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"label": "rec", "screencast_start": {"format": "png", "max_width": 640}},
+                {"goto": "/admin"},
+                {"wait_ms": 50},
+                {"screencast_stop": True},
+            ],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+
+    assert result["verdict"] == "pass", result["findings"]
+    assert mock.commands_for("Page.startScreencast") == [
+        {"format": "png", "everyNthFrame": 1, "maxWidth": 640}
+    ]
+    acks = mock.commands_for("Page.screencastFrameAck")
+    assert [ack["sessionId"] for ack in acks] == [1, 2, 3, 4]
+    assert len(mock.commands_for("Page.stopScreencast")) == 1
+    record = next(a for a in result["artifacts"] if a["type"] == "screencast")
+    assert record["label"] == "rec" and record["frame_count"] == 4
+    frames_dir = Path(record["frames_dir"])
+    assert frames_dir.name == "000-rec-screencast"
+    manifest = json.loads(Path(record["path"]).read_text(encoding="utf-8"))
+    assert manifest["schema"] == "cdpx.screencast/v1"
+    assert [frame["file"] for frame in manifest["frames"]] == [
+        f"frame-00000{n}.png" for n in range(1, 5)
+    ]
+    assert [frame["offset_ms"] for frame in manifest["frames"]] == [0.0, 40.0, 80.0, 120.0]
+    assert manifest["frames"][0]["device_width"] == 800
+    concat = (frames_dir / "frames.ffconcat").read_text(encoding="utf-8").splitlines()
+    assert concat[:3] == ["ffconcat version 1.0", "file 'frame-000001.png'", "duration 0.040"]
+    assert concat[-1] == "file 'frame-000004.png'"
+    evidence = json.loads(
+        (Path(result["evidence_dir"]) / "manifest.json").read_text(encoding="utf-8")
+    )
+    classes = {entry["path"]: entry["classification"] for entry in evidence["artifacts"]}
+    assert classes["000-rec-screencast/frame-000001.png"] == "opaque-restricted"
+    assert classes["000-rec-screencast/manifest.json"] == "internal"
+    assert stat.S_IMODE((frames_dir / "frame-000001.png").stat().st_mode) == 0o600
+
+
+def test_scenario_screencast_bounds_frames_and_stops_at_the_end(mock, tmp_path):
+    mock.screencast_frames = 5
+    scenario = scenarios.parse(
+        {
+            "name": "bounded_motion",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"screencast_start": {"max_frames": 2}}, {"goto": "/"}],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    record = next(a for a in result["artifacts"] if a["type"] == "screencast")
+    assert record["frame_count"] == 2 and record["dropped_frames"] == 3
+    #: dropped frames are still acknowledged so Chrome never stalls
+    assert len(mock.commands_for("Page.screencastFrameAck")) == 5
+    assert len(mock.commands_for("Page.stopScreencast")) == 1
+
+
+def test_scenario_screencast_discards_frames_of_a_refused_origin(mock, tmp_path):
+    """Frames read after the last allowed-origin checkpoint are deleted when
+    the next check refuses the document."""
+    target = next(iter(mock.targets))
+    # Baseline, then before/after the start step and before the click: allowed.
+    allowed = ["http://shop.test/"] * 4
+    mock.on_eval("window.location.href", *allowed, "https://evil.example/")
+    scenario = scenarios.parse(
+        {
+            "name": "redirected_motion",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"screencast_start": True}, {"click": "#leave"}],
+        }
+    )
+    mock.on_eval("getBoundingClientRect", json.dumps({"x": 0, "y": 0, "width": 10, "height": 10}))
+    with client_for(mock) as client:
+        mock.targets[target]["url"] = "http://shop.test/"
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "fail"
+    record = next(a for a in result["artifacts"] if a["type"] == "screencast")
+    assert record["frame_count"] + record["discarded_frames"] == 3
+    assert record["discarded_frames"] >= 1
+    kept = sorted(Path(record["frames_dir"]).glob("frame-*"))
+    assert len(kept) == record["frame_count"]
+
+
+def test_scenario_screencast_drops_frames_queued_before_the_stop_reply(mock, tmp_path):
+    """Regression: frames Chrome still pushes between Page.stopScreencast and
+    its reply follow the refused-origin discard; they are acknowledged but
+    never written, so no refused document survives in the evidence."""
+    target = next(iter(mock.targets))
+    mock.screencast_frames_before_stop_reply = 2
+    allowed = ["http://shop.test/"] * 4
+    mock.on_eval("window.location.href", *allowed, "https://evil.example/")
+    scenario = scenarios.parse(
+        {
+            "name": "redirected_motion",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"screencast_start": True}, {"click": "#leave"}],
+        }
+    )
+    mock.on_eval("getBoundingClientRect", json.dumps({"x": 0, "y": 0, "width": 10, "height": 10}))
+    with client_for(mock) as client:
+        mock.targets[target]["url"] = "http://shop.test/"
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "fail"
+    #: the two in-flight frames were delivered and acknowledged after the stop
+    assert [ack["sessionId"] for ack in mock.commands_for("Page.screencastFrameAck")] == [
+        1,
+        2,
+        3,
+        4,
+        5,
+    ]
+    record = next(a for a in result["artifacts"] if a["type"] == "screencast")
+    assert record["frame_count"] + record["discarded_frames"] == 3
+    kept = sorted(Path(record["frames_dir"]).glob("frame-*"))
+    assert len(kept) == record["frame_count"]
+    manifest = json.loads(Path(record["path"]).read_text(encoding="utf-8"))
+    assert {frame["file"] for frame in manifest["frames"]} == {path.name for path in kept}
+
+
+@pytest.mark.parametrize(
+    ("steps", "message"),
+    [
+        ([{"screencast_stop": True}], "without an active screencast"),
+        ([{"screencast_start": True}, {"screencast_start": True}], "is active"),
+        ([{"screencast_start": {"format": "webm"}}], "jpeg or png"),
+        ([{"screencast_start": {"max_frames": 5000}}], "max_frames"),
+        ([{"screencast_start": {"fps": 30}}], "unknown field"),
+        (
+            [
+                {"screencast_start": True},
+                {
+                    "frame_type": {
+                        "selector": "iframe",
+                        "frame_origin": "https://psp.test",
+                        "secret_ref": "CARD",
+                    }
+                },
+            ],
+            "frame_type forbidden while a screencast is active",
+        ),
+        (
+            [
+                {
+                    "frame_type": {
+                        "selector": "iframe",
+                        "frame_origin": "https://psp.test",
+                        "secret_ref": "CARD",
+                    }
+                },
+                {"screencast_start": True},
+            ],
+            "screencast forbidden after frame_type",
+        ),
+    ],
+)
+def test_parse_rejects_invalid_screencast_sequences(steps, message):
+    with pytest.raises(scenarios.ScenarioUsageError, match=message):
+        scenarios.parse(
+            {"name": "bad", "context": {"base_url": "https://shop.test"}, "steps": steps}
+        )
+
+
+def test_scenario_eval_export_is_explicit_redacted_and_bounded(mock, tmp_path, monkeypatch):
+    """Only an eval step with `export: true` exposes its value; the value
+    still goes through redaction (a registered secret never leaks), the
+    default form stays masked, and errors stay masked even when exported."""
+    secret = "export-secret-canary-3301"
+    monkeypatch.setenv("EXPORT_PASSWORD", secret)
+    box = {"x": 12, "y": 40, "width": 300, "height": 120}
+    mock.on_eval("__cdpx_actionability", True)
+    mock.on_eval("__cdpx_prepare_text", True)
+    mock.on_eval("window.measureCard", json.dumps(box))
+    mock.on_eval("window.echoSecret", {"typed": "x", "note": f"value {secret}"})
+    mock.on_eval("window.hidden", "page-value-7781")
+    mock.on_eval("window.explode", {"raw": {"exceptionDetails": {"text": "boom page-error-5150"}}})
+    scenario = scenarios.parse(
+        {
+            "name": "exported_eval",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"type": {"selector": "#password", "secret_ref": "EXPORT_PASSWORD"}},
+                {"eval": {"expression": "window.measureCard()", "export": True}},
+                {"eval": {"expression": "window.echoSecret()", "export": True}},
+                {"eval": "window.hidden()"},
+                {"eval": {"expression": "window.hidden()", "export": False}},
+                {"eval": {"expression": "window.explode()", "export": True}},
+            ],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client,
+            scenario,
+            evidence_root=tmp_path,
+            settle=0,
+            context=orchestration(),
+        )
+    steps = result["steps"]
+    assert steps[1]["result"] == {"value": json.dumps(box), "value_exported": True}
+    assert steps[2]["result"]["value_exported"] is True
+    assert steps[2]["result"]["value"] == {"typed": "***", "note": "value ***"}
+    assert steps[3]["result"] == {"value": "***", "value_masked": True}
+    assert steps[4]["result"] == {"value": "***", "value_masked": True}
+    assert steps[5]["error"] == "***" and steps[5]["error_masked"] is True
+    rendered = json.dumps(result)
+    assert secret not in rendered and "page-value-7781" not in rendered
+    assert "page-error-5150" not in rendered
+    assert scan_canaries(result["evidence_dir"], [secret, "page-value-7781"]) == []
+
+
+def test_scenario_eval_export_replaces_oversized_values_by_their_size(mock, tmp_path, monkeypatch):
+    monkeypatch.setattr(scenarios, "MAX_EXPORTED_EVAL_BYTES", 32)
+    mock.on_eval("window.big", "x" * 64)
+    scenario = scenarios.parse(
+        {
+            "name": "big_eval",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"eval": {"expression": "window.big()", "export": True}}],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["steps"][0]["result"] == {
+        "value": None,
+        "value_exported": True,
+        "value_truncated": True,
+        "value_bytes": 66,
+    }
+
+
+def test_scenario_validate_flags_exported_eval_steps():
+    scenario = scenarios.parse(
+        {
+            "name": "plan",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"eval": {"expression": "1", "export": True}},
+                {"eval": "2"},
+            ],
+        }
+    )
+    plan = scenarios.validation_result(scenario)
+    assert plan["required_authority"] == "privileged"
+    assert plan["steps"][0]["exports_result"] is True
+    assert "exports_result" not in plan["steps"][1]
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ({"export": True}, "expression must be a non-empty string"),
+        ({"expression": "1", "export": "yes"}, "export must be boolean"),
+        ({"expression": "1", "share": True}, "unknown field"),
+    ],
+)
+def test_parse_rejects_invalid_eval_objects(value, message):
+    with pytest.raises(scenarios.ScenarioUsageError, match=message):
+        scenarios.parse(
+            {"name": "bad", "context": {"base_url": "http://shop.test"}, "steps": [{"eval": value}]}
+        )
+
+
+def test_weak_secret_never_leaks_nor_corrupts_evidence_paths(mock, tmp_path, monkeypatch):
+    """Regression: a weak secret_ref value equal to part of the workspace
+    path (`shopware` in `.../shopware-rag-poc/...`) used to turn artifact
+    paths into `.../***-rag-poc/...`. Paths now stay usable while the typed
+    value is still absent from every output and evidence file."""
+    monkeypatch.setenv("ADMIN_PASSWORD", "shopware")
+    mock.on_eval("__cdpx_actionability", True)
+    mock.on_eval("__cdpx_prepare_text", True)
+    mock.on_eval("window.echo", "typed shopware into the form")
+    evidence_root = tmp_path / "shopware-rag-poc" / "evidence"
+    scenario = scenarios.parse(
+        {
+            "name": "weak_secret",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"type": {"selector": "#password", "secret_ref": "ADMIN_PASSWORD"}},
+                {"eval": {"expression": "window.echo()", "export": True}},
+            ],
+            "artifacts": ["screenshot"],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=evidence_root, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "pass", result["findings"]
+    shot = result["artifacts"][0]["path"]
+    assert "/shopware-rag-poc/evidence/" in shot and Path(shot).is_file()
+    assert result["evidence_dir"].startswith(str(evidence_root))
+    assert result["steps"][1]["result"]["value"] == "typed *** into the form"
+    rendered = json.dumps(result).replace("shopware-rag-poc", "")
+    assert "shopware" not in rendered
+    stored = (Path(result["evidence_dir"]) / "scenario-result.json").read_text(encoding="utf-8")
+    assert "shopware" not in stored.replace("shopware-rag-poc", "")
+
+
+def test_scenario_hover_and_wait_hidden_steps(mock, tmp_path):
+    """hover is a trusted interaction step; wait_hidden waits for a spinner
+    or overlay to go away within the scenario timeout."""
+    mock.on_eval("__cdpx_hidden", "visible", "hidden")
+    mock.on_eval("getBoundingClientRect", json.dumps({"x": 0, "y": 0, "width": 10, "height": 10}))
+    scenario = scenarios.parse(
+        {
+            "name": "tooltip",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"goto": "/admin"},
+                {"wait_hidden": ".sw-loader"},
+                {"hover": ".sw-help-text", "capture": ["screenshot"]},
+            ],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "pass", result["findings"]
+    assert result["steps"][1]["result"]["hidden"] is True
+    assert result["steps"][1]["result"]["attached"] is True
+    assert result["steps"][2]["result"]["hovered"] is True
+    assert [e["type"] for e in mock.commands_for("Input.dispatchMouseEvent")] == ["mouseMoved"]
+    plan = scenarios.validation_result(scenario)
+    assert plan["required_authority"] == "interaction"

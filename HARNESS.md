@@ -70,8 +70,8 @@ The manifest authority is a cumulative ceiling:
 | Authority | Main capabilities |
 | --- | --- |
 | `observation` | authorized navigation, waiting, DOM reads, captures, console, network, SEO, metrics, AXTree, coverage, iframe and `tabs list`; never `eval` |
-| `interaction` | observation + `click`, `type`, `key`, `vitals --click` and equivalent composed actions |
-| `privileged` | interaction + `eval`, cookies, storage, profiler, interception and emulation |
+| `interaction` | observation + `click`, `hover`, `type`, `key`, `vitals --click` and equivalent composed actions |
+| `privileged` | interaction + `eval`, cookies, storage, profiler, interception, emulation and scenario capture preparation (`hide`, `mask`, `disable_animations`) |
 
 `record`, `replay` and `scenario` are preflighted in full; the required
 authority is the highest of their actions. An unknown or unclassified
@@ -104,12 +104,20 @@ Missing references are refused at preflight, before any CDP command. The
 only a mask and a SHA-256. `record type` requires `@env:NAME`, v1 journals
 with sensitive `type`/`eval` are refused, and the actually typed text
 appears neither in the result (`typed: true`, `value_masked: true`) nor in
-the journal.
+the journal. A scenario `eval` result is masked unless the step itself opts
+in with `export: true`; an exported value is still redacted and bounded,
+and eval errors are always masked.
 
 Before stdout, stderr or structured persistence, the cross-cutting
 redaction:
 
-- replaces explicitly registered secrets and high-confidence Bearer/JWT;
+- replaces explicitly registered secrets and high-confidence Bearer/JWT.
+  Registered secrets match by exact value: one of 16 characters or more is
+  masked anywhere, even inside a longer token; a shorter one is masked
+  wherever it stands as a whole token (not glued to a letter, digit, `_` or
+  `-`), so a weak value such as `shopware` is still masked in `"shopware"`,
+  `password=shopware` or `/srv/shopware/`, but no longer corrupts
+  `/srv/shopware-app/` or `shopwareAdmin`;
 - masks authentication headers, cookies and API keys;
 - strips userinfo and fragments from URLs and masks every query value;
 - reduces `data:` URLs to a content-free marker;

@@ -15,9 +15,12 @@ import yaml
 
 from cdpx.scenarios import (
     FRAGMENT_SCHEMA,
+    MAX_INIT_SCRIPT_BYTES,
+    MAX_INIT_SCRIPTS,
     SCENARIO_SCHEMA,
     STEP_ACTIONS,
     IncludeSite,
+    InitScript,
     Scenario,
     ScenarioComposition,
     ScenarioDependency,
@@ -63,7 +66,8 @@ class _Compiler:
         self.max_actions = max_actions
         self.environ = os.environ if environ is None else environ
         self._documents: dict[Path, _Document] = {}
-        self._dependency_order: list[Path] = []
+        self._dependencies: list[ScenarioDependency] = []
+        self._scripts: dict[Path, InitScript] = {}
         self._expanded_steps: list[dict[str, Any]] = []
         self._sources: list[StepSource] = []
 
@@ -78,14 +82,8 @@ class _Compiler:
             )
         expanded = dict(root.raw)
         expanded["steps"] = self._expanded_steps
-        dependencies = tuple(
-            ScenarioDependency(
-                path=self._documents[path].logical_path,
-                sha256=self._documents[path].sha256,
-                kind=self._documents[path].kind,
-            )
-            for path in self._dependency_order
-        )
+        init_scripts = self._init_scripts(root)
+        dependencies = tuple(self._dependencies)
         digest_payload = json.dumps(
             [dependency.as_dict() for dependency in dependencies],
             ensure_ascii=False,
@@ -103,7 +101,56 @@ class _Compiler:
             step_sources=self._sources,
             composition=composition,
             environ=self.environ,
+            init_scripts=init_scripts,
         )
+
+    def _init_scripts(self, root: _Document) -> tuple[InitScript, ...]:
+        context = root.raw.get("context")
+        if not isinstance(context, dict) or "init_scripts" not in context:
+            return ()
+        where = f"{root.logical_path}:context.init_scripts"
+        raw_paths = context["init_scripts"]
+        if not isinstance(raw_paths, list) or not raw_paths:
+            raise ScenarioUsageError(f"{where} must be a non-empty list of paths")
+        if len(raw_paths) > MAX_INIT_SCRIPTS:
+            raise ScenarioUsageError(f"{where} accepts at most {MAX_INIT_SCRIPTS} scripts")
+        scripts = []
+        for index, raw_path in enumerate(raw_paths):
+            item = f"{where}[{index}]"
+            if not isinstance(raw_path, str) or not raw_path:
+                raise ScenarioUsageError(f"{item} must be a non-empty string")
+            target = self._resolve_local_path(root, raw_path, item, "init script")
+            scripts.append(self._read_script(target, item))
+        if len({script.path for script in scripts}) != len(scripts):
+            raise ScenarioUsageError(f"{where} lists the same script twice")
+        return tuple(scripts)
+
+    def _read_script(self, path: Path, where: str) -> InitScript:
+        cached = self._scripts.get(path)
+        if cached is not None:
+            return cached
+        logical = self._logical_path(path)
+        try:
+            with path.open("rb") as handle:
+                encoded = handle.read(MAX_INIT_SCRIPT_BYTES + 1)
+        except OSError as error:
+            raise ScenarioUsageError(f"{where}: unreadable init script: {logical}") from error
+        if len(encoded) > MAX_INIT_SCRIPT_BYTES:
+            raise ScenarioUsageError(
+                f"{where}: init script exceeds {MAX_INIT_SCRIPT_BYTES} bytes: {logical}"
+            )
+        try:
+            source = encoded.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ScenarioUsageError(f"{where}: init script must be UTF-8: {logical}") from error
+        if not source.strip():
+            raise ScenarioUsageError(f"{where}: init script is empty: {logical}")
+        script = InitScript(path=logical, sha256=hashlib.sha256(encoded).hexdigest(), source=source)
+        self._scripts[path] = script
+        self._dependencies.append(
+            ScenarioDependency(path=logical, sha256=script.sha256, kind="init_script")
+        )
+        return script
 
     def _expand_steps(
         self,
@@ -206,16 +253,21 @@ class _Compiler:
         self._sources.append(source)
 
     def _resolve_include(self, document: _Document, raw_path: str, where: str) -> Path:
+        return self._resolve_local_path(document, raw_path, where, "include")
+
+    def _resolve_local_path(
+        self, document: _Document, raw_path: str, where: str, label: str
+    ) -> Path:
         requested = Path(raw_path)
         if requested.is_absolute() or _WINDOWS_ABSOLUTE_RE.match(raw_path):
-            raise ScenarioUsageError(f"{where}: absolute include forbidden: {raw_path}")
+            raise ScenarioUsageError(f"{where}: absolute {label} forbidden: {raw_path}")
         if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", raw_path):
-            raise ScenarioUsageError(f"{where}: remote include forbidden: {raw_path}")
+            raise ScenarioUsageError(f"{where}: remote {label} forbidden: {raw_path}")
         if any(marker in raw_path for marker in _GLOB_MARKERS):
-            raise ScenarioUsageError(f"{where}: glob include forbidden: {raw_path}")
+            raise ScenarioUsageError(f"{where}: glob {label} forbidden: {raw_path}")
         target = (document.path.parent / requested).resolve()
         if not target.is_relative_to(self.root):
-            raise ScenarioUsageError(f"{where}: include escapes scenario root: {raw_path}")
+            raise ScenarioUsageError(f"{where}: {label} escapes scenario root: {raw_path}")
         return target
 
     def _read_document(
@@ -258,7 +310,9 @@ class _Compiler:
             kind=kind,
         )
         self._documents[canonical] = document
-        self._dependency_order.append(canonical)
+        self._dependencies.append(
+            ScenarioDependency(path=logical, sha256=document.sha256, kind=kind)
+        )
         return document
 
     def _validate_root(self, document: _Document) -> None:

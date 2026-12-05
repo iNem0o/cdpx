@@ -1814,7 +1814,7 @@ def test_cockpit_run_view_lists_commands_timeline_and_casts(page, cockpit_report
     proves=["CLI surface and validation matrix render from the embedded payload."],
 )
 def test_cockpit_cli_and_validation_views(page, cockpit_report, evidence_case):
-    """The CLI view lists the 32 real subcommands with their feature
+    """The CLI view lists the 33 real subcommands with their feature
     attachment, and the Validation view renders the capability matrix,
     coverage by module, risks and accepted unknowns."""
     client, _base = page
@@ -1831,10 +1831,10 @@ def test_cockpit_cli_and_validation_views(page, cockpit_report, evidence_case):
         " body: document.querySelector('#app tbody').textContent,"
         " mapped: !!document.querySelector('#app tbody a[href=\"#/features/demo-checkout\"]')})",
     )
-    #: the CLI contract (32 real subcommands, extracted from the real
+    #: the CLI contract (33 real subcommands, extracted from the real
     #: binary's help) is visible as-is in the cockpit
-    assert cli_view["rows"] == 32
-    assert "32 cdpx subcommands" in cli_view["intro"]
+    assert cli_view["rows"] == 33
+    assert "33 cdpx subcommands" in cli_view["intro"]
     assert "cdpx goto" in cli_view["body"] and "cdpx tabs" in cli_view["body"]
     #: each entrypoint shows its attachment: link to the feature when it
     #: exists, explicit mention otherwise
@@ -3714,6 +3714,198 @@ def test_full_page_screenshot_captures_long_page(page, tmp_path, evidence_case):
     assert full_res["full_page"] is True
     assert full_res["bytes"] > normal_res["bytes"]
     assert full.read_bytes().startswith(b"\x89PNG")
+
+
+def _png_size(path: Path) -> tuple[int, int]:
+    header = path.read_bytes()[:24]
+    assert header.startswith(b"\x89PNG\r\n\x1a\n")
+    return int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
+
+
+def test_screenshot_element_and_region_crops_real(page, tmp_path, evidence_case):
+    """Element and region captures crop real Chrome pixels to the CSS box:
+    the PNG dimensions equal the element box plus padding, including an
+    element below the fold, and the page scroll position is untouched."""
+    c, base = page
+    nav.navigate(c, f"{base}/capture.html")
+    dpr = js.evaluate(c, "window.devicePixelRatio")
+    card = tmp_path / "card.png"
+    res = capture.screenshot(c, str(card), selector="#card", padding=10)
+    assert res["clip"] == {"x": 30.0, "y": 20.0, "width": 260.0, "height": 140.0}
+    assert _png_size(card) == (round(260 * dpr), round(140 * dpr))
+    below = tmp_path / "below.png"
+    capture.screenshot(c, str(below), selector="#offscreen")
+    assert _png_size(below) == (round(200 * dpr), round(80 * dpr))
+    region = tmp_path / "region.png"
+    capture.screenshot(c, str(region), clip=(0, 0, 120, 60))
+    assert _png_size(region) == (round(120 * dpr), round(60 * dpr))
+    assert js.evaluate(c, "window.scrollY") == 0
+    if evidence_case is not None:
+        evidence_case.attach_screenshot(card, "element-screenshot")
+
+
+@pytest.mark.scenario(
+    feature="browser-capture-observability",
+    journey="capture-page",
+    scenario_id="browser-capture-observability.prepare-deterministic-capture",
+    proves=["Real Chrome hides, masks and settles animations before a capture."],
+)
+def test_capture_preparation_hides_masks_and_settles_real(page, tmp_path, evidence_case):
+    """In real Chrome, hide keeps the layout but makes matches invisible
+    (including elements added later), mask paints an opaque box exactly over
+    the element, and disable_animations leaves no running animation."""
+    c, base = page
+    nav.navigate(c, f"{base}/capture.html")
+    assert js.evaluate(c, "document.getAnimations().length") >= 1
+    hidden = capture.apply_capture_style(c, "hide", (".toast",))
+    assert hidden == {"kind": "hide", "matched": 1, "selectors": 1}
+    late_visibility = js.evaluate(
+        c,
+        "(() => { const t = document.createElement('div'); t.className = 'toast';"
+        " document.body.appendChild(t); return getComputedStyle(t).visibility; })()",
+    )
+    assert late_visibility == "hidden"
+    masked = capture.apply_capture_style(c, "mask", ("#avatar",), color="#000000")
+    assert masked["matched"] == 1
+    box = json.loads(
+        js.evaluate(
+            c,
+            "JSON.stringify((() => { const m = document.querySelector('#cdpx-capture-masks div');"
+            " const r = m.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width,"
+            " h: r.height, bg: getComputedStyle(m).backgroundColor}; })())",
+        )
+    )
+    assert box == {"x": 400, "y": 30, "w": 64, "h": 64, "bg": "rgb(0, 0, 0)"}
+    settled = capture.apply_capture_style(c, "disable_animations")
+    assert settled["matched"] >= 1
+    running = "document.getAnimations().filter(a => a.playState === 'running').length"
+    assert js.evaluate(c, running) == 0
+    shot = tmp_path / "prepared.png"
+    capture.screenshot(c, str(shot), clip=(300, 0, 200, 120))
+    if evidence_case is not None:
+        evidence_case.attach_screenshot(shot, "prepared-capture")
+
+
+def test_declarative_scenario_freezes_clock_and_runs_init_script_real(page, tmp_path):
+    """In real Chrome the frozen clock and the init script run before the
+    page's own inline script, Dates built from arguments still work, and
+    the registrations no longer apply once the run has returned."""
+    c, base = page
+    (tmp_path / "seed.js").write_text("window.__cdpxSeed = 42;\n", encoding="utf-8")
+    (tmp_path / "scenario.yml").write_text(
+        f"""
+name: frozen_clock_real
+context:
+  base_url: {base}
+  clock: {{frozen_at: "2026-03-01T08:30:00Z", timezone: Asia/Tokyo}}
+  init_scripts: [seed.js]
+steps:
+  - goto: /capture.html
+assertions:
+  - text_contains: ["#rendered-at", "2026-03-01T08:30:00.000Z"]
+  - text_contains: ["#seed", "42"]
+""",
+        encoding="utf-8",
+    )
+    scenario = scenarios.load(tmp_path / "scenario.yml", root=tmp_path)
+    result = scenarios.run(
+        c,
+        scenario,
+        evidence_root=tmp_path / "evidence",
+        context=OrchestrationContext.from_origins("http://127.0.0.1:*"),
+        settle=0,
+    )
+    assert result["verdict"] == "pass", result["findings"]
+    probe = json.loads(
+        js.evaluate(
+            c,
+            "JSON.stringify({now: Date.now(), call: typeof Date(), year: new Date(2020, 0, 1)"
+            ".getFullYear(), inst: new Date() instanceof Date, parsed: Date.parse("
+            "'2000-01-01T00:00:00Z'), tz: Intl.DateTimeFormat().resolvedOptions().timeZone})",
+        )
+    )
+    assert probe == {
+        "now": 1772353800000,
+        "call": "string",
+        "year": 2020,
+        "inst": True,
+        "parsed": 946684800000,
+        "tz": "Asia/Tokyo",
+    }
+    nav.navigate(c, f"{base}/capture.html")
+    assert js.evaluate(c, "Date.now()") != 1772353800000
+    assert js.evaluate(c, "String(window.__cdpxSeed)") == "undefined"
+
+
+@pytest.mark.scenario(
+    feature="browser-capture-observability",
+    journey="capture-page",
+    scenario_id="browser-capture-observability.record-screencast-frames",
+    proves=["Real Chrome streams acknowledged JPEG screencast frames until the stop."],
+)
+def test_screencast_records_acknowledged_frames_real(page, tmp_path, evidence_case):
+    """Real Chrome keeps pushing frames only because each one is acknowledged
+    while cdpx reads the socket: an animated page yields several valid JPEG
+    frames with increasing timestamps, and stopping ends the stream."""
+    from cdpx.artifacts import SecureArtifactWriter
+    from cdpx.primitives import screencast
+
+    c, base = page
+    writer = SecureArtifactWriter(tmp_path, "screencast-e2e")
+    recorder = screencast.Screencast(
+        c, writer, "motion", options=screencast.ScreencastOptions(max_width=640, max_frames=50)
+    )
+    recorder.start()
+    nav.navigate(c, f"{base}/capture.html")
+    c.settle(1.5)
+    entry = recorder.stop()
+    manifest = json.loads((writer.run_dir / entry.path).read_text(encoding="utf-8"))
+    assert manifest["frame_count"] >= 3, manifest
+    stamps = [frame["timestamp"] for frame in manifest["frames"]]
+    assert stamps == sorted(stamps)
+    first = writer.run_dir / "motion" / manifest["frames"][0]["file"]
+    assert first.read_bytes().startswith(b"\xff\xd8")
+    c.settle(0.3)
+    assert len(list((writer.run_dir / "motion").glob("frame-*"))) == manifest["frame_count"]
+
+
+def test_wait_hidden_then_hover_real(page):
+    """In real Chrome, wait --hidden returns once the overlay stops
+    rendering, after which hover reaches a disabled control: `:hover` styles
+    and mouseenter handlers react to the trusted pointer."""
+    from cdpx.primitives import inputs
+
+    c, base = page
+    nav.navigate(c, f"{base}/capture.html")
+    with pytest.raises(inputs.ElementNotInteractable, match="covered"):
+        inputs.hover(c, "#help")
+    hidden = nav.wait_for_hidden(c, "#loader", timeout=5)
+    assert hidden["hidden"] is True and hidden["attached"] is True
+    assert hidden["elapsed_ms"] > 0
+    result = inputs.hover(c, "#help")
+    assert result["hovered"] is True
+    assert js.evaluate(c, "document.body.dataset.tooltip") == "shown"
+    assert js.evaluate(c, "getComputedStyle(document.querySelector('#help')).backgroundColor") == (
+        "rgb(1, 2, 3)"
+    )
+
+
+@pytest.mark.scenario(
+    feature="browser-navigation",
+    journey="open-page",
+    scenario_id="browser-navigation.return-on-same-document-navigation",
+    proves=["Real Chrome returns from a hash-route goto without waiting for load."],
+)
+def test_goto_hash_route_returns_without_waiting_for_load_real(page):
+    """Regression: a goto that only changes the fragment (SPA hash route,
+    e.g. Shopware Administration `#/sw/product/index`) used to wait for a
+    load event that never fires and time out."""
+    c, base = page
+    nav.navigate(c, f"{base}/capture.html")
+    res = nav.navigate(c, f"{base}/capture.html#/sw/product/index", timeout=5)
+    assert res["ok"] is True and res.get("same_document") is True
+    assert res["elapsed_ms"] < 2000
+    assert js.evaluate(c, "location.hash") == "#/sw/product/index"
 
 
 def test_json_endpoint_reachable_from_page(page):

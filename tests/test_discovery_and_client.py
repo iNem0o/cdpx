@@ -496,3 +496,28 @@ def test_collect_events_rejects_malformed_cdp_envelopes(received, message):
 
     with pytest.raises(CDPTransportError, match=message):
         client.collect_events(0.1)
+
+
+def test_event_handler_consumes_events_during_any_read_and_drops_detached_responses(mock):
+    """A registered handler sees its events as soon as they are read, even
+    while the client waits for another response; those events never reach
+    the shared buffer, and detached command responses are dropped."""
+    mock.screencast_frames = 3
+    seen: list[int] = []
+    with _connect(mock) as c:
+
+        def on_frame(event):
+            session_id = event["params"]["sessionId"]
+            seen.append(session_id)
+            c.send_detached("Page.screencastFrameAck", {"sessionId": session_id})
+
+        c.set_event_handler("Page.screencastFrame", on_frame)
+        c.send("Page.startScreencast", {"format": "jpeg"})
+        c.settle(0.2)
+        c.set_event_handler("Page.screencastFrame", None)
+        c.send("Page.stopScreencast")
+
+        assert seen == [1, 2, 3]
+        assert not any(event["method"] == "Page.screencastFrame" for event in c.events)
+        assert c._responses == {} and c._detached == set()
+    assert [ack["sessionId"] for ack in mock.commands_for("Page.screencastFrameAck")] == [1, 2, 3]

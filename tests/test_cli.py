@@ -660,6 +660,48 @@ def test_screenshot_format_jpeg(mock, capsys, tmp_path):
     assert mock.commands_for("Page.captureScreenshot")[0]["format"] == "jpeg"
 
 
+def test_screenshot_selector_and_clip_crop_the_capture(mock, capsys):
+    """--selector and --clip crop the capture; the output reports the
+    region actually captured and keeps the opaque classification."""
+    code, out, err = run(mock, capsys, "screenshot", "-o", "card.png", "--selector", "#card")
+    data = json.loads(out)
+    assert code == 0, err
+    assert data["clip"] == {"x": 10.0, "y": 20.0, "width": 100.0, "height": 50.0}
+    assert data["selector"] == "#card" and data["classification"] == "opaque-restricted"
+    code, out, err = run(mock, capsys, "screenshot", "-o", "zone.png", "--clip", "0,0,320,200")
+    assert code == 0, err
+    assert mock.commands_for("Page.captureScreenshot")[1]["clip"]["width"] == 320.0
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--selector", "#a", "--full-page"],
+        ["--selector", "#a", "--clip", "0,0,1,1"],
+        ["--clip", "0,0,1"],
+        ["--padding", "8"],
+        ["--selector", "#a", "--padding", "-1"],
+    ],
+)
+def test_screenshot_region_usage_errors_exit_2_without_cdp(mock, capsys, argv):
+    try:
+        code, _, _ = run(mock, capsys, "screenshot", *argv)
+    except SystemExit as exit_error:
+        code = exit_error.code
+    assert code == 2
+    assert mock.commands_for("Page.captureScreenshot") == []
+
+
+def test_screenshot_missing_element_exits_1_without_artifact(mock, capsys):
+    mock.on_eval(
+        "__cdpx_capture_geometry",
+        json.dumps({"viewport": {"x": 0, "y": 0, "width": 8, "height": 6}, "found": False}),
+    )
+    code, _, err = run(mock, capsys, "screenshot", "-o", "gone.png", "--selector", "#gone")
+    assert code == 1 and "selector not found" in err
+    assert mock.commands_for("Page.captureScreenshot") == []
+
+
 RECT = json.dumps({"x": 0, "y": 0, "width": 10, "height": 10})
 
 # Dispatch net: each subcommand traverses argparse -> _client -> primitive
@@ -1293,6 +1335,101 @@ def test_replay_cli_green_journal_exits_0(mock, capsys, tmp_path):
     assert code == 0 and data["path"] == str(journal)
     #: all events were played, none silently skipped
     assert data["events"] == 1 and data["played"] == 1 and data["ok"] is True
+
+
+def test_hover_moves_the_trusted_pointer_without_pressing(mock, capsys):
+    """hover requires an actionable element (it may be disabled) and emits
+    one trusted mouseMoved at its centre, with no press or release."""
+    mock.on_eval(
+        "__cdpx_actionability",
+        json.dumps(
+            {
+                "attached": True,
+                "visible": True,
+                "enabled": False,
+                "stable": True,
+                "receives_events": True,
+                "editable": False,
+                "rect": {"x": 10, "y": 20, "width": 40, "height": 10},
+            }
+        ),
+    )
+    code, out, err = run(mock, capsys, "hover", ".help")
+    assert code == 0, err
+    assert json.loads(out)["hovered"] is True
+    events = mock.commands_for("Input.dispatchMouseEvent")
+    assert events == [{"type": "mouseMoved", "x": 30.0, "y": 25.0, "button": "none"}]
+
+
+def test_hover_refuses_a_covered_element(mock, capsys):
+    mock.on_eval(
+        "__cdpx_actionability",
+        json.dumps(
+            {
+                "attached": True,
+                "visible": True,
+                "enabled": True,
+                "stable": True,
+                "receives_events": False,
+                "rect": {"x": 0, "y": 0, "width": 4, "height": 4},
+            }
+        ),
+    )
+    code, _, err = run(mock, capsys, "hover", ".under-overlay")
+    assert code == 1 and "element covered" in err
+    assert mock.commands_for("Input.dispatchMouseEvent") == []
+
+
+def test_hover_requires_interaction_authority(mock, cli_manifest, capsys):
+    import dataclasses
+
+    from cdpx.session import write_manifest
+
+    mock.cli_manifest = dataclasses.replace(cli_manifest, authority="observation")
+    mock.cli_manifest_path = write_manifest(mock.cli_manifest)
+    code, _, err = run(mock, capsys, "hover", ".help")
+    assert code == 1 and "requires interaction" in err
+    assert mock.commands_for("Input.dispatchMouseEvent") == []
+
+
+def test_wait_hidden_polls_until_no_rendered_match(mock, capsys):
+    mock.on_eval("__cdpx_hidden", "visible", "visible", "absent")
+    code, out, err = run(mock, capsys, "wait", ".sw-loader", "--hidden")
+    data = json.loads(out)
+    assert code == 0, err
+    assert data["hidden"] is True and data["attached"] is False
+    probes = [
+        p for p in mock.commands_for("Runtime.evaluate") if "__cdpx_hidden" in p["expression"]
+    ]
+    assert len(probes) == 3
+
+
+def test_wait_hidden_times_out_with_exit_1(mock, capsys):
+    mock.on_eval("__cdpx_hidden", "visible")
+    code, _, err = run(mock, capsys, "--timeout", "0.2", "wait", ".sw-loader", "--hidden")
+    assert code == 1 and "still visible" in err
+
+
+def test_record_and_replay_hover_and_wait_hidden(mock, capsys, tmp_path):
+    """Both new actions are journaled as plain argv (nothing sensitive) and
+    replay through the same grammar."""
+    mock.on_eval("__cdpx_hidden", "hidden")
+    mock.on_eval("getBoundingClientRect", json.dumps({"x": 0, "y": 0, "width": 10, "height": 10}))
+    journal = tmp_path / "j.ndjson"
+    code, out, _ = run(mock, capsys, "record", "-o", str(journal), "--", "hover", "#menu")
+    assert code == 0
+    path = Path(json.loads(out)["path"])
+    code, out, _ = run(mock, capsys, "record", "-o", str(journal), "--", "wait", ".x", "--hidden")
+    assert code == 0
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [event["action"] for event in events] == [
+        ["hover", "#menu"],
+        ["wait", ".x", "--hidden"],
+    ]
+    assert all(event["replayable"] for event in events)
+    code, out, err = run(mock, capsys, "replay", str(path))
+    assert code == 0, err
+    assert json.loads(out)["played"] == 2
 
 
 def test_emulate_composed_action_runs_in_same_connection(mock, capsys):

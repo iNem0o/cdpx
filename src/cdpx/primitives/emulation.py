@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from cdpx.action_model import VIEWPORT_PROFILES
@@ -79,3 +80,81 @@ def emulate(client: CDPClient, preset: str | None = None, reset: bool = False) -
     if "cpu" in spec:
         client.send("Emulation.setCPUThrottlingRate", {"rate": spec["cpu"]})
     return {"preset": preset, "applied": True}
+
+
+# -- document-start scripts: frozen clock and declared init scripts ------------
+
+_TIMEZONE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){0,2}\Z")
+
+_FROZEN_CLOCK_TEMPLATE = r"""
+(() => {
+  // cdpx frozen clock: `new Date()`, `Date()` and `Date.now()` return a
+  // fixed instant so relative dates render identically on every run. Dates
+  // built from explicit arguments, timers and performance.now() are untouched.
+  const frozen = __CDPX_EPOCH_MS__;
+  const NativeDate = globalThis.Date;
+  if (NativeDate.__cdpxFrozen === frozen) return;
+  class FrozenDate extends NativeDate {
+    constructor(...args) {
+      if (args.length === 0) {
+        super(frozen);
+      } else {
+        super(...args);
+      }
+    }
+    static now() {
+      return frozen;
+    }
+  }
+  Object.defineProperty(FrozenDate, "__cdpxFrozen", {value: frozen});
+  const CdpxDate = new Proxy(FrozenDate, {
+    apply() {
+      return new NativeDate(frozen).toString();
+    }
+  });
+  Object.defineProperty(globalThis, "Date", {
+    value: CdpxDate,
+    writable: true,
+    configurable: true,
+    enumerable: false
+  });
+})();
+"""
+
+
+def frozen_clock_source(epoch_ms: int) -> str:
+    """Return the closed document-start script that freezes ``Date``."""
+    if isinstance(epoch_ms, bool) or not isinstance(epoch_ms, int):
+        raise ValueError("frozen clock requires integer epoch milliseconds")
+    # ECMAScript time values are bounded to +/- 8.64e15 ms.
+    if not -8_640_000_000_000_000 <= epoch_ms <= 8_640_000_000_000_000:
+        raise ValueError("frozen clock outside the ECMAScript date range")
+    return _FROZEN_CLOCK_TEMPLATE.replace("__CDPX_EPOCH_MS__", str(epoch_ms))
+
+
+def validate_timezone(value: Any) -> str:
+    if not isinstance(value, str) or not _TIMEZONE_RE.fullmatch(value):
+        raise ValueError("timezone must be an IANA identifier such as Europe/Paris")
+    return value
+
+
+def set_timezone(client: CDPClient, timezone: str) -> dict[str, Any]:
+    client.send("Emulation.setTimezoneOverride", {"timezoneId": validate_timezone(timezone)})
+    return {"timezone": timezone}
+
+
+def add_document_script(client: CDPClient, source: str) -> str:
+    """Register ``source`` to run before any page script of later documents.
+
+    The registration belongs to this CDP connection; callers must remove it
+    with :func:`remove_document_script` before reporting their result.
+    """
+    registered = client.send("Page.addScriptToEvaluateOnNewDocument", {"source": source})
+    identifier = registered.get("identifier")
+    if isinstance(identifier, bool) or not isinstance(identifier, str) or not identifier:
+        raise ValueError("Chrome did not register the document-start script")
+    return identifier
+
+
+def remove_document_script(client: CDPClient, identifier: str) -> None:
+    client.send("Page.removeScriptToEvaluateOnNewDocument", {"identifier": identifier})

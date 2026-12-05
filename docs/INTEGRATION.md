@@ -24,6 +24,29 @@ cdpx runtime reset --force
 and active sessions. `stop` refuses active sessions unless `--force`;
 `reset --force` also removes generated runtime state.
 
+### Choosing the workspace
+
+By default the workspace is the Git worktree root, or the current directory
+outside Git. A leading `--workspace DIR`, or the `CDPX_WORKSPACE` environment
+variable, selects it explicitly; the flag wins over the variable:
+
+```bash
+# one runtime, one cdpx.yaml and one .cdpx/ for a sub-project of a monorepo
+cd spikes/capture-lab && cdpx --workspace . runtime plan
+
+# or for every command of a shell
+export CDPX_WORKSPACE="$PWD"
+```
+
+The directory is canonicalized (symlinks resolved) and must contain the
+current directory, because the caller's directory becomes the in-container
+working directory; otherwise, or when it is missing or `/`, the launcher
+exits 2 before any state is written or plan compiled. Everything else
+follows from the selected workspace exactly as with discovery: its
+`cdpx.yaml`, its
+`.cdpx/runtime/` state, the container name derived from its path and the
+single bind mount, so nothing outside it becomes visible to the runtime.
+
 ## Environment and paths
 
 Every `docker exec` uses the caller's current directory and a short-lived

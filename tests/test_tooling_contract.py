@@ -83,6 +83,7 @@ def test_scenario_and_fragment_schemas_publish_the_composition_contract():
     assert capture_item["oneOf"] == [
         {"$ref": "#/$defs/artifact"},
         {"$ref": "#/$defs/profilerCapture"},
+        {"$ref": "#/$defs/screenshotCapture"},
     ]
     profiler_capture_item = fragment["$defs"]["profilerCaptureItem"]
     assert profiler_capture_item["oneOf"] == [
@@ -215,3 +216,212 @@ def test_release_promotes_candidate_digest_and_never_publishes_python_package():
     assert "docker buildx build" not in release
     assert "pypi" not in release.lower()
     assert "gh-action-pypi-publish" not in release
+
+
+#: One minimal valid example per executable scenario verb. A verb accepted by
+#: the parser but missing here (or from the published schema) fails the
+#: contract tests below, so the CLI and the JSON schema cannot drift apart.
+SCENARIO_STEP_EXAMPLES: dict[str, dict] = {
+    "goto": {"goto": "/product"},
+    "wait_visible": {"wait_visible": "#ready"},
+    "wait_hidden": {"wait_hidden": ".sw-loader"},
+    "click": {"click": "#buy"},
+    "hover": {"hover": ".sw-help-text"},
+    "type": {"type": {"selector": "#password", "secret_ref": "CONTRACT_SECRET"}},
+    "frame_type": {
+        "frame_type": {
+            "selector": "iframe#card",
+            "frame_origin": "https://psp.test",
+            "secret_ref": "CONTRACT_SECRET",
+        }
+    },
+    "key": {"key": "Enter"},
+    "eval": {"eval": "window.ready === true"},
+    "wait_text": {"wait_text": ["#status", "ok"]},
+    "wait_ms": {"wait_ms": 250},
+    "viewport": {"viewport": "mobile"},
+    "hide": {"hide": [".sw-notification-center", "#cookie-banner"]},
+    "mask": {"mask": {"selectors": [".sw-avatar"], "color": "#222222"}},
+    "disable_animations": {"disable_animations": True},
+    "screencast_start": {"screencast_start": {"format": "jpeg", "max_frames": 120}},
+    "screencast_stop": {"screencast_stop": True},
+}
+
+
+def _scenario_schema_validator():
+    from jsonschema import Draft202012Validator
+    from referencing import Registry, Resource
+
+    scenario = json.loads(Path("schemas/scenario-v1.json").read_text(encoding="utf-8"))
+    fragment = json.loads(Path("schemas/scenario-fragment-v1.json").read_text(encoding="utf-8"))
+    registry = Registry().with_resources(
+        (document["$id"], Resource.from_contents(document)) for document in (scenario, fragment)
+    )
+    Draft202012Validator.check_schema(scenario)
+    Draft202012Validator.check_schema(fragment)
+    return Draft202012Validator(scenario, registry=registry)
+
+
+def _example_scenario(step: dict) -> dict:
+    steps = [{**step, "label": "contract"}]
+    # A screencast_stop is only meaningful after a start.
+    if "screencast_stop" in step:
+        steps.insert(0, {"screencast_start": True})
+    return {
+        "schema": "cdpx.scenario/v1",
+        "name": "schema_contract",
+        "context": {"base_url": "http://shop.test"},
+        "steps": steps,
+    }
+
+
+def test_published_scenario_schema_declares_every_parser_step():
+    from cdpx import scenarios
+
+    assert set(SCENARIO_STEP_EXAMPLES) == scenarios.STEP_ACTIONS
+    fragment = json.loads(Path("schemas/scenario-fragment-v1.json").read_text(encoding="utf-8"))
+    declared = {
+        next(iter(fragment["$defs"][ref["$ref"].rsplit("/", 1)[1]]["required"]))
+        for ref in fragment["$defs"]["step"]["oneOf"]
+    }
+    assert declared == scenarios.STEP_ACTIONS | {"include"}
+
+
+def test_every_parser_step_example_validates_against_the_published_schema(monkeypatch):
+    from cdpx import scenarios
+
+    monkeypatch.setenv("CONTRACT_SECRET", "contract-secret-value")
+    validator = _scenario_schema_validator()
+    for verb, step in SCENARIO_STEP_EXAMPLES.items():
+        document = _example_scenario(step)
+        errors = [error.message for error in validator.iter_errors(document)]
+        assert errors == [], f"{verb}: {errors}"
+        assert scenarios.parse(document).steps[-1].verb == verb
+
+
+def test_schema_rejects_what_the_parser_rejects_for_viewport():
+    validator = _scenario_schema_validator()
+    assert not validator.is_valid(_example_scenario({"viewport": "tablet"}))
+
+
+def test_scenario_validate_authority_matches_run_preflight_for_every_step(monkeypatch):
+    """`scenario validate` must never under-report the authority that the
+    run preflight will demand for the same materialized actions."""
+    from cdpx import scenarios
+    from cdpx.orchestration import OrchestrationContext
+    from cdpx.policy import Authority, authority_rank
+
+    monkeypatch.setenv("CONTRACT_SECRET", "contract-secret-value")
+    context = OrchestrationContext.from_origins("http://*.test,https://*.test")
+    for verb, step in SCENARIO_STEP_EXAMPLES.items():
+        scenario = scenarios.parse(_example_scenario(step))
+        planned = scenarios.validation_result(scenario)["required_authority"]
+        prepared = scenarios.prepare(scenario, context)
+        enforced = max(
+            (scenarios.operation_authority(op) for op in prepared.operations),
+            key=lambda value: authority_rank(Authority(value)),
+        )
+        assert planned == enforced, f"{verb}: validate={planned} run={enforced}"
+
+
+def test_structured_screenshot_capture_schema_matches_the_parser():
+    from cdpx import scenarios
+
+    validator = _scenario_schema_validator()
+    accepted = [
+        {"selector": "#rule-builder", "padding": 8},
+        {"clip": {"x": 0, "y": 40, "width": 1200, "height": 600}},
+        {"full_page": True},
+        {"selector": ".card", "full_page": False},
+    ]
+    rejected = [
+        {"selector": "#a", "clip": {"x": 0, "y": 0, "width": 1, "height": 1}},
+        {"selector": "#a", "full_page": True},
+        {"padding": 4},
+        {"clip": {"x": -1, "y": 0, "width": 1, "height": 1}},
+        {"clip": {"x": 0, "y": 0, "width": 0, "height": 1}},
+        {"selector": "#a", "padding": 600},
+        {"selector": "#a", "scale": 2},
+    ]
+    for options in accepted:
+        document = _example_scenario({"goto": "/", "capture": [{"screenshot": options}]})
+        assert validator.is_valid(document), options
+        scenarios.parse(document)
+    for options in rejected:
+        document = _example_scenario({"goto": "/", "capture": [{"screenshot": options}]})
+        assert not validator.is_valid(document), options
+        try:
+            scenarios.parse(document)
+        except scenarios.ScenarioUsageError:
+            continue
+        raise AssertionError(f"parser accepted {options}")
+
+
+def test_capture_preparation_schema_matches_the_parser():
+    from cdpx import scenarios
+
+    validator = _scenario_schema_validator()
+    cases = [
+        ({"hide": "#banner"}, True),
+        ({"hide": ["a", "b"]}, True),
+        ({"hide": []}, False),
+        ({"hide": ["a { color: red"]}, False),
+        ({"hide": ["a /* x */"]}, False),
+        ({"mask": {"selectors": "a", "color": "#abc"}}, True),
+        ({"mask": {"selectors": ["a"], "color": "red"}}, False),
+        ({"mask": {"color": "#abc"}}, False),
+        ({"disable_animations": True}, True),
+        ({"disable_animations": False}, False),
+    ]
+    for step, valid in cases:
+        document = _example_scenario(step)
+        assert validator.is_valid(document) is valid, step
+        try:
+            scenarios.parse(document)
+            parsed = True
+        except scenarios.ScenarioUsageError:
+            parsed = False
+        assert parsed is valid, step
+
+
+def test_published_scenario_context_matches_the_parser(tmp_path):
+    from cdpx import scenarios
+
+    schema = json.loads(Path("schemas/scenario-v1.json").read_text(encoding="utf-8"))
+    context = schema["properties"]["context"]
+    assert set(context["properties"]) == scenarios.CONTEXT_KEYS
+    validator = _scenario_schema_validator()
+    document = _example_scenario({"goto": "/"})
+    document["context"].update(
+        {
+            "clock": {"frozen_at": "2026-03-01T08:30:00Z", "timezone": "Europe/Paris"},
+            "init_scripts": ["scripts/seed.js"],
+        }
+    )
+    assert validator.is_valid(document)
+    for bad in ({"clock": {}}, {"init_scripts": ["/abs.js"]}, {"init_scripts": []}):
+        candidate = _example_scenario({"goto": "/"})
+        candidate["context"].update(bad)
+        assert not validator.is_valid(candidate), bad
+
+
+def test_eval_export_schema_matches_the_parser():
+    from cdpx import scenarios
+
+    validator = _scenario_schema_validator()
+    for value, valid in (
+        ("window.ready", True),
+        ({"expression": "window.box()", "export": True}, True),
+        ({"expression": "window.box()"}, True),
+        ({"export": True}, False),
+        ({"expression": "1", "export": "yes"}, False),
+        ({"expression": "1", "share": True}, False),
+    ):
+        document = _example_scenario({"eval": value})
+        assert validator.is_valid(document) is valid, value
+        try:
+            scenarios.parse(document)
+            parsed = True
+        except scenarios.ScenarioUsageError:
+            parsed = False
+        assert parsed is valid, value

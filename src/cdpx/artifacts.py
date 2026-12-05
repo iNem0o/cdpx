@@ -166,7 +166,14 @@ class SecureArtifactWriter:
         classification: ArtifactClassification = ArtifactClassification.INTERNAL,
         upload_allowed: bool = False,
         mime: str | None = None,
+        defer_manifest: bool = False,
     ) -> ArtifactEntry:
+        """Write one private artifact and inventory it.
+
+        ``defer_manifest`` batches a burst of writes (screencast frames): the
+        entry is recorded in memory and the caller must end the burst with
+        :meth:`flush_manifest`.
+        """
         relative = self._relative(name)
         self._assert_shareable(classification, upload_allowed)
         path = self.run_dir / relative
@@ -181,8 +188,19 @@ class SecureArtifactWriter:
             created_at=_iso(_now()),
         )
         self._entries[entry.path] = entry
-        self._write_manifest()
+        if not defer_manifest:
+            self._write_manifest()
         return entry
+
+    def flush_manifest(self) -> None:
+        """Persist the inventory after deferred writes."""
+        self._write_manifest()
+
+    def discard(self, name: str) -> None:
+        """Delete an artifact of this run and drop it from the inventory."""
+        relative = self._relative(name)
+        (self.run_dir / relative).unlink(missing_ok=True)
+        self._entries.pop(relative.as_posix(), None)
 
     def register_file(
         self,
