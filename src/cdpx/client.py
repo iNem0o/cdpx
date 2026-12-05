@@ -71,7 +71,11 @@ class CDPClient:
         self.events: list[CDPEvent] = []
         self._responses: dict[int, CDPResponse] = {}
         try:
-            self._ws = connect(ws_url, max_size=64 * 1024 * 1024, open_timeout=timeout)
+            # websockets 17 deprecates holding the result of connect() without
+            # entering it as a context manager. Entering it explicitly yields
+            # the open connection on every supported release (older
+            # ClientConnection.__enter__ returns itself); close() owns teardown.
+            self._ws = connect(ws_url, max_size=64 * 1024 * 1024, open_timeout=timeout).__enter__()
         except Exception as error:
             raise CDPTransportError(f"CDP connection failed to {ws_url}: {error}") from error
 
