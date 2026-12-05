@@ -46,6 +46,10 @@ updates:
     commit-message:
       prefix: "build"
 
+  # Framework packages move together: one grouped pull request keeps every
+  # symfony/* (and shopware/*) package on a single release line instead of
+  # one pull request per component. Groups match in order, so a framework
+  # package never falls into the generic compatible group.
   - package-ecosystem: composer
     directory: "/tests/symfony-app"
     schedule:
@@ -55,8 +59,41 @@ updates:
       timezone: Europe/Paris
     open-pull-requests-limit: 5
     groups:
+      symfony:
+        patterns: ["symfony/*"]
+      symfony-security:
+        applies-to: security-updates
+        patterns: ["symfony/*"]
       compatible:
         patterns: ["*"]
         update-types: [minor, patch]
+    commit-message:
+      prefix: "build"
+
+  # shopware/core constrains its Symfony components, so Shopware and Symfony
+  # packages share one group: Symfony moves with the Shopware release that
+  # allows it. The runtime gate targets the Shopware 6.7 line; moving to 6.8
+  # is a deliberate migration, not a routine update.
+  - package-ecosystem: composer
+    directory: "/tests/shopware-app"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Paris
+    open-pull-requests-limit: 5
+    groups:
+      shopware:
+        patterns: ["shopware/*", "symfony/*"]
+        update-types: [minor, patch]
+      shopware-security:
+        applies-to: security-updates
+        patterns: ["shopware/*", "symfony/*"]
+      compatible:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "shopware/*"
+        versions: [">=6.8"]
     commit-message:
       prefix: "build"
