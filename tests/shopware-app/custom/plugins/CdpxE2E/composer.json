@@ -5,7 +5,7 @@
   "license": "MIT",
   "version": "1.0.0",
   "require": {
-    "shopware/core": "6.7.13.1"
+    "shopware/core": "~6.7.0"
   },
   "autoload": {
     "psr-4": {
