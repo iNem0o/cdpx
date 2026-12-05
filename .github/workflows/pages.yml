@@ -40,9 +40,33 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The installer defaults to the version pinned in packaging/install.
+      # Merging the version bump reaches main before the tag workflow has
+      # published that release, so its assets (and SHA256SUMS) may not
+      # exist yet. Until they do, keep serving the installer of the latest
+      # published release, verified against that release's SHA256SUMS. The
+      # release workflow dispatches this workflow again once it is complete.
       - name: Publish the stable installer endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          cp packaging/install site/install
+          version="$(sed -n 's/^VERSION=[$]{CDPX_VERSION:-\(v[0-9][0-9.]*\)}$/\1/p' packaging/install)"
+          test -n "$version"
+          assets="$(gh release view "$version" --json isDraft,assets \
+            --jq 'select(.isDraft | not) | .assets[].name' 2>/dev/null || true)"
+          if printf '%s\n' "$assets" | grep -qx SHA256SUMS \
+            && printf '%s\n' "$assets" | grep -qx cdpx \
+            && printf '%s\n' "$assets" | grep -qx install; then
+            cp packaging/install site/install
+          else
+            mkdir -p "$RUNNER_TEMP/released"
+            gh release download --pattern install --pattern SHA256SUMS \
+              --dir "$RUNNER_TEMP/released"
+            (cd "$RUNNER_TEMP/released" && grep ' install$' SHA256SUMS | sha256sum -c -)
+            cp "$RUNNER_TEMP/released/install" site/install
+            printf '::notice::%s is not released yet; serving the latest released installer\n' "$version"
+          fi
           cp docs/AGENT-GUIDE.md site/agent-guide.md
           mkdir -p site/schema
           cp schemas/cdpx.schema.json site/schema/cdpx-v1.json

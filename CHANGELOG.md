@@ -28,6 +28,17 @@ cdpx uses semantic versioning.
   Debian Bookworm security suite for amd64 or arm64. It never fails and is
   not part of the required pull request gate.
 
+### Fixed
+
+- The GitHub Pages installer no longer defaults to a version whose release
+  assets do not exist yet. Merging a version bump used to republish
+  `https://inem0o.github.io/cdpx/install` immediately, so a default install
+  or `cdpx update` failed on the missing `SHA256SUMS` until the tag
+  workflow finished. Pages now serves `packaging/install` only when its
+  default version is released with `cdpx`, `install` and `SHA256SUMS`, and
+  otherwise keeps the verified installer of the latest release; the release
+  workflow dispatches Pages on `main` once the release is created.
+
 ## [0.4.0] — 2026-12-05
 
 ### Added
