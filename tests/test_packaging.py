@@ -249,7 +249,7 @@ def test_release_portal_and_ci_require_all_runtime_proofs():
     assert "paths:" not in ci and "paths-ignore:" not in ci
     assert "branches: [main]" in ci
     assert "refs/heads/master" not in ci
-    assert "actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294" in ci
+    assert "actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec" in ci
     assert "fail-on-severity: moderate" in ci
 
     pages = Path(".github/workflows/pages.yml").read_text(encoding="utf-8")
