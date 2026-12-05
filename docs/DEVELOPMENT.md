@@ -83,9 +83,11 @@ publishes a newer one. The snapshot source is verified with the Debian
 archive keyring; `Check-Valid-Until: no` accepts its frozen, expired
 `Release` file, and apt retries absorb the slower snapshot mirror.
 
-To bump:
+The scheduled CI run includes the advisory
+`Maintenance / Chromium pin freshness` job: it warns when the live suite
+publishes another Chromium version, without failing any gate. To bump:
 
-1. take the new `~deb12u` version from
+1. take the new `~deb12u` version from the freshness warning or from
    `https://snapshot.debian.org/mr/package/chromium/`;
 2. list its files with
    `curl -s 'https://snapshot.debian.org/mr/package/chromium/<version>/binfiles/chromium/<version>?fileinfo=1'`
