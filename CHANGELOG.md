@@ -37,7 +37,9 @@ cdpx uses semantic versioning.
   into `NNN-label-screencast/` with a `cdpx.screencast/v1` manifest
   (timestamps, offsets, hashes) and an ffmpeg concat list. Frames are
   `opaque-restricted`, bounded by `max_frames`, deleted when the next origin
-  check refuses the document, and refused around `frame_type`. `wait_ms`
+  check refuses the document, never written once the stop is requested
+  (frames Chrome still sends are only acknowledged), and refused around
+  `frame_type`. `wait_ms`
   now reads the CDP socket while waiting instead of sleeping, so late events
   are buffered for the passive collectors.
 - A scenario `eval` step may be written `{expression, export: true}` to

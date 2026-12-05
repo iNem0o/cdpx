@@ -82,6 +82,8 @@ class MockCDP:
         # Screencast: like Chrome, the next frame is pushed only after the
         # previous one is acknowledged, until `screencast_frames` are sent.
         self.screencast_frames = 3
+        # Frames Chrome still pushes between the stop request and its reply.
+        self.screencast_frames_before_stop_reply = 0
         self._screencast_sent = 0
         self._screencast_active = False
         self._world_context_ids: dict[str, int] = {}
@@ -239,7 +241,12 @@ class MockCDP:
                             and params.get("type") == "mouseReleased"
                         )
                         or method
-                        in {"Fetch.continueRequest", "Fetch.failRequest", "Fetch.fulfillRequest"}
+                        in {
+                            "Fetch.continueRequest",
+                            "Fetch.failRequest",
+                            "Fetch.fulfillRequest",
+                            "Page.stopScreencast",
+                        }
                     )
                     if events_before_response:
                         for ev in events:
@@ -454,6 +461,9 @@ class MockCDP:
                 events.extend(self._next_screencast_frame())
             return {}, None, events
         if method == "Page.stopScreencast":
+            if self._screencast_active:
+                for _ in range(self.screencast_frames_before_stop_reply):
+                    events.append(self._screencast_frame())
             self._screencast_active = False
             return {}, None, events
 
@@ -555,25 +565,26 @@ class MockCDP:
     def _next_screencast_frame(self) -> list[dict]:
         if self._screencast_sent >= self.screencast_frames:
             return []
+        return [self._screencast_frame()]
+
+    def _screencast_frame(self) -> dict:
         self._screencast_sent += 1
-        return [
-            {
-                "method": "Page.screencastFrame",
-                "params": {
-                    "data": base64.b64encode(TINY_PNG).decode(),
-                    "sessionId": self._screencast_sent,
-                    "metadata": {
-                        "offsetTop": 0,
-                        "pageScaleFactor": 1,
-                        "deviceWidth": 800,
-                        "deviceHeight": 600,
-                        "scrollOffsetX": 0,
-                        "scrollOffsetY": 0,
-                        "timestamp": 1000.0 + self._screencast_sent * 0.04,
-                    },
+        return {
+            "method": "Page.screencastFrame",
+            "params": {
+                "data": base64.b64encode(TINY_PNG).decode(),
+                "sessionId": self._screencast_sent,
+                "metadata": {
+                    "offsetTop": 0,
+                    "pageScaleFactor": 1,
+                    "deviceWidth": 800,
+                    "deviceHeight": 600,
+                    "scrollOffsetX": 0,
+                    "scrollOffsetY": 0,
+                    "timestamp": 1000.0 + self._screencast_sent * 0.04,
                 },
-            }
-        ]
+            },
+        }
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - supervised process

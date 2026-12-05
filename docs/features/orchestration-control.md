@@ -557,7 +557,9 @@ Supported executable schema (`cdpx.scenario/v1`):
   result points at the manifest and reports `frame_count`, `dropped_frames`,
   `discarded_frames` and `frames_dir`. Frames read after the last
   allowed-origin checkpoint are deleted (`discarded_frames`) when the next
-  origin check refuses the document, and a screencast cannot be active
+  origin check refuses the document. Recording ends when the stop is
+  requested: frames Chrome still sends before the `Page.stopScreencast`
+  reply are acknowledged but never written. A screencast cannot be active
   during or start after `frame_type`. cdpx ships no video encoder; assemble
   the frames on a reviewer machine with
   `ffmpeg -f concat -safe 0 -i frames.ffconcat -fps_mode vfr -pix_fmt yuv420p screencast.mp4`

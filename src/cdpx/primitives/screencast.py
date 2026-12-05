@@ -130,12 +130,19 @@ class Screencast:
         self.writer.flush_manifest()
 
     def stop(self) -> ArtifactEntry:
-        """Stop the capture and write the manifest plus the concat list."""
+        """Stop the capture and write the manifest plus the concat list.
+
+        Recording ends when the stop is requested, not when Chrome answers:
+        frames still queued before the ``Page.stopScreencast`` reply are only
+        acknowledged. They follow the last origin checkpoint, so writing them
+        could leak a refused document into the evidence after its discard.
+        """
+        was_active = self._active
+        self._active = False
         try:
-            if self._active:
+            if was_active:
                 self.client.send("Page.stopScreencast")
         finally:
-            self._active = False
             self.client.set_event_handler(FRAME_EVENT, None)
             self.writer.flush_manifest()
         self.writer.write_text(

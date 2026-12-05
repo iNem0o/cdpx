@@ -3418,6 +3418,44 @@ def test_scenario_screencast_discards_frames_of_a_refused_origin(mock, tmp_path)
     assert len(kept) == record["frame_count"]
 
 
+def test_scenario_screencast_drops_frames_queued_before_the_stop_reply(mock, tmp_path):
+    """Regression: frames Chrome still pushes between Page.stopScreencast and
+    its reply follow the refused-origin discard; they are acknowledged but
+    never written, so no refused document survives in the evidence."""
+    target = next(iter(mock.targets))
+    mock.screencast_frames_before_stop_reply = 2
+    allowed = ["http://shop.test/"] * 4
+    mock.on_eval("window.location.href", *allowed, "https://evil.example/")
+    scenario = scenarios.parse(
+        {
+            "name": "redirected_motion",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"screencast_start": True}, {"click": "#leave"}],
+        }
+    )
+    mock.on_eval("getBoundingClientRect", json.dumps({"x": 0, "y": 0, "width": 10, "height": 10}))
+    with client_for(mock) as client:
+        mock.targets[target]["url"] = "http://shop.test/"
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "fail"
+    #: the two in-flight frames were delivered and acknowledged after the stop
+    assert [ack["sessionId"] for ack in mock.commands_for("Page.screencastFrameAck")] == [
+        1,
+        2,
+        3,
+        4,
+        5,
+    ]
+    record = next(a for a in result["artifacts"] if a["type"] == "screencast")
+    assert record["frame_count"] + record["discarded_frames"] == 3
+    kept = sorted(Path(record["frames_dir"]).glob("frame-*"))
+    assert len(kept) == record["frame_count"]
+    manifest = json.loads(Path(record["path"]).read_text(encoding="utf-8"))
+    assert {frame["file"] for frame in manifest["frames"]} == {path.name for path in kept}
+
+
 @pytest.mark.parametrize(
     ("steps", "message"),
     [
