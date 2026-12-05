@@ -401,3 +401,25 @@ def test_published_scenario_context_matches_the_parser(tmp_path):
         candidate = _example_scenario({"goto": "/"})
         candidate["context"].update(bad)
         assert not validator.is_valid(candidate), bad
+
+
+def test_eval_export_schema_matches_the_parser():
+    from cdpx import scenarios
+
+    validator = _scenario_schema_validator()
+    for value, valid in (
+        ("window.ready", True),
+        ({"expression": "window.box()", "export": True}, True),
+        ({"expression": "window.box()"}, True),
+        ({"export": True}, False),
+        ({"expression": "1", "export": "yes"}, False),
+        ({"expression": "1", "share": True}, False),
+    ):
+        document = _example_scenario({"eval": value})
+        assert validator.is_valid(document) is valid, value
+        try:
+            scenarios.parse(document)
+            parsed = True
+        except scenarios.ScenarioUsageError:
+            parsed = False
+        assert parsed is valid, value

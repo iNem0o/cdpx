@@ -3459,3 +3459,105 @@ def test_parse_rejects_invalid_screencast_sequences(steps, message):
         scenarios.parse(
             {"name": "bad", "context": {"base_url": "https://shop.test"}, "steps": steps}
         )
+
+
+def test_scenario_eval_export_is_explicit_redacted_and_bounded(mock, tmp_path, monkeypatch):
+    """Only an eval step with `export: true` exposes its value; the value
+    still goes through redaction (a registered secret never leaks), the
+    default form stays masked, and errors stay masked even when exported."""
+    secret = "export-secret-canary-3301"
+    monkeypatch.setenv("EXPORT_PASSWORD", secret)
+    box = {"x": 12, "y": 40, "width": 300, "height": 120}
+    mock.on_eval("__cdpx_actionability", True)
+    mock.on_eval("__cdpx_prepare_text", True)
+    mock.on_eval("window.measureCard", json.dumps(box))
+    mock.on_eval("window.echoSecret", {"typed": "x", "note": f"value {secret}"})
+    mock.on_eval("window.hidden", "page-value-7781")
+    mock.on_eval("window.explode", {"raw": {"exceptionDetails": {"text": "boom page-error-5150"}}})
+    scenario = scenarios.parse(
+        {
+            "name": "exported_eval",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"type": {"selector": "#password", "secret_ref": "EXPORT_PASSWORD"}},
+                {"eval": {"expression": "window.measureCard()", "export": True}},
+                {"eval": {"expression": "window.echoSecret()", "export": True}},
+                {"eval": "window.hidden()"},
+                {"eval": {"expression": "window.hidden()", "export": False}},
+                {"eval": {"expression": "window.explode()", "export": True}},
+            ],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client,
+            scenario,
+            evidence_root=tmp_path,
+            settle=0,
+            context=orchestration(),
+        )
+    steps = result["steps"]
+    assert steps[1]["result"] == {"value": json.dumps(box), "value_exported": True}
+    assert steps[2]["result"]["value_exported"] is True
+    assert steps[2]["result"]["value"] == {"typed": "***", "note": "value ***"}
+    assert steps[3]["result"] == {"value": "***", "value_masked": True}
+    assert steps[4]["result"] == {"value": "***", "value_masked": True}
+    assert steps[5]["error"] == "***" and steps[5]["error_masked"] is True
+    rendered = json.dumps(result)
+    assert secret not in rendered and "page-value-7781" not in rendered
+    assert "page-error-5150" not in rendered
+    assert scan_canaries(result["evidence_dir"], [secret, "page-value-7781"]) == []
+
+
+def test_scenario_eval_export_replaces_oversized_values_by_their_size(mock, tmp_path, monkeypatch):
+    monkeypatch.setattr(scenarios, "MAX_EXPORTED_EVAL_BYTES", 32)
+    mock.on_eval("window.big", "x" * 64)
+    scenario = scenarios.parse(
+        {
+            "name": "big_eval",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"eval": {"expression": "window.big()", "export": True}}],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["steps"][0]["result"] == {
+        "value": None,
+        "value_exported": True,
+        "value_truncated": True,
+        "value_bytes": 66,
+    }
+
+
+def test_scenario_validate_flags_exported_eval_steps():
+    scenario = scenarios.parse(
+        {
+            "name": "plan",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"eval": {"expression": "1", "export": True}},
+                {"eval": "2"},
+            ],
+        }
+    )
+    plan = scenarios.validation_result(scenario)
+    assert plan["required_authority"] == "privileged"
+    assert plan["steps"][0]["exports_result"] is True
+    assert "exports_result" not in plan["steps"][1]
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ({"export": True}, "expression must be a non-empty string"),
+        ({"expression": "1", "export": "yes"}, "export must be boolean"),
+        ({"expression": "1", "share": True}, "unknown field"),
+    ],
+)
+def test_parse_rejects_invalid_eval_objects(value, message):
+    with pytest.raises(scenarios.ScenarioUsageError, match=message):
+        scenarios.parse(
+            {"name": "bad", "context": {"base_url": "http://shop.test"}, "steps": [{"eval": value}]}
+        )

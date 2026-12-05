@@ -104,7 +104,9 @@ Missing references are refused at preflight, before any CDP command. The
 only a mask and a SHA-256. `record type` requires `@env:NAME`, v1 journals
 with sensitive `type`/`eval` are refused, and the actually typed text
 appears neither in the result (`typed: true`, `value_masked: true`) nor in
-the journal.
+the journal. A scenario `eval` result is masked unless the step itself opts
+in with `export: true`; an exported value is still redacted and bounded,
+and eval errors are always masked.
 
 Before stdout, stderr or structured persistence, the cross-cutting
 redaction:

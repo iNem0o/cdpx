@@ -40,6 +40,12 @@ cdpx uses semantic versioning.
   check refuses the document, and refused around `frame_type`. `wait_ms`
   now reads the CDP socket while waiting instead of sleeping, so late events
   are buffered for the passive collectors.
+- A scenario `eval` step may be written `{expression, export: true}` to
+  expose its result as `value` with `value_exported: true`. The default
+  string form, `export: false` and every eval error stay masked; an exported
+  value is still redacted, bounded to 65,536 bytes of compact JSON
+  (`value_truncated`/`value_bytes` beyond) and flagged by
+  `scenario validate` as `exports_result: true`.
 - `CDPClient.set_event_handler` and `CDPClient.send_detached` let a
   primitive consume an event type during any read and send fire-and-forget
   commands; `SecureArtifactWriter.write_bytes(defer_manifest=True)`,

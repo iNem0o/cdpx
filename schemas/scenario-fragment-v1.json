@@ -298,7 +298,24 @@
       "additionalProperties": false,
       "required": ["eval"],
       "properties": {
-        "eval": {"type": "string", "minLength": 1},
+        "eval": {
+          "oneOf": [
+            {"type": "string", "minLength": 1},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["expression"],
+              "properties": {
+                "expression": {"type": "string", "minLength": 1},
+                "export": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Opt in to exposing the redacted, size-bounded result; it remains untrusted page data. Errors stay masked."
+                }
+              }
+            }
+          ]
+        },
         "label": {"$ref": "#/$defs/label"},
         "capture": {"$ref": "#/$defs/capture"}
       }

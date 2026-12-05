@@ -7,6 +7,7 @@ macro language.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -98,6 +99,8 @@ MAX_INTERCEPTION_HITS = 200
 PROFILER_RESOURCE_TYPES = {"document", "xhr", "fetch"}
 _HTTP_METHOD_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
 MAX_INIT_SCRIPTS = 10
+#: Upper bound of an exported eval result once serialized as compact JSON.
+MAX_EXPORTED_EVAL_BYTES = 65_536
 MAX_INIT_SCRIPT_BYTES = 1_000_000
 CONTEXT_KEYS = {"base_url", "emulation", "intercept", "clock", "init_scripts"}
 SCENARIO_SCHEMA = "cdpx.scenario/v1"
@@ -718,6 +721,16 @@ def _parse_clock(value: Any, where: str) -> ClockSpec:
     return ClockSpec(frozen_at=frozen_at, epoch_ms=epoch_ms, timezone=timezone)
 
 
+def eval_expression(step: ScenarioStep) -> str:
+    value = step.value
+    return value["expression"] if isinstance(value, dict) else value
+
+
+def exports_eval_result(step: ScenarioStep) -> bool:
+    """Whether an eval step explicitly opted into exporting its result."""
+    return step.verb == "eval" and isinstance(step.value, dict) and step.value.get("export") is True
+
+
 def operation_authority(operation: ScenarioOperation) -> str:
     """Authority required by one prepared operation, as enforced at run time."""
     if operation.action is not None:
@@ -750,6 +763,8 @@ def validation_result(scenario: Scenario) -> dict[str, Any]:
             "label": step.label,
             "verb": step.verb,
         }
+        if exports_eval_result(step):
+            item["exports_result"] = True
         if step.source is not None:
             item["source"] = step.source.as_dict()
         steps.append(item)
@@ -1352,7 +1367,14 @@ def has_capture(captures: Iterable[CaptureSpec], kind: str) -> bool:
 
 
 def _validate_step_value(verb: str, value: Any, prefix: str) -> None:
-    if verb in {"goto", "wait_visible", "click", "key", "eval"}:
+    if verb == "eval" and isinstance(value, dict):
+        _unknown(value, {"expression", "export"}, f"{prefix}{verb}.")
+        expression = value.get("expression")
+        if not isinstance(expression, str) or not expression:
+            raise ScenarioUsageError(f"{prefix}{verb}.expression must be a non-empty string")
+        if "export" in value and not isinstance(value["export"], bool):
+            raise ScenarioUsageError(f"{prefix}{verb}.export must be boolean")
+    elif verb in {"goto", "wait_visible", "click", "key", "eval"}:
         if not isinstance(value, str) or not value:
             raise ScenarioUsageError(f"{prefix}{verb} must be a non-empty string")
     elif verb == "wait_text":
@@ -1572,7 +1594,7 @@ def prepare(scenario: Scenario, context: OrchestrationContext) -> PreparedScenar
         elif step.verb == "viewport":
             operation = ScenarioOperation(step, action=ViewportAction(step.value))
         elif step.verb == "eval":
-            operation = ScenarioOperation(step, action=EvalAction(step.value))
+            operation = ScenarioOperation(step, action=EvalAction(eval_expression(step)))
         elif step.verb == "hide":
             operation = ScenarioOperation(
                 step,
@@ -1821,8 +1843,36 @@ def _persistable_step_result(
             safe = {key: value for key, value in safe.items() if key != "hits"}
             safe["hits_omitted"] = True
         return safe if isinstance(safe, dict) else {"redacted": True}
+    if exports_eval_result(step):
+        return _exported_eval_result(step, result, context)
     context.mark(f"$.steps[{step.index}].result.value")
     return {"value": MASK, "value_masked": True}
+
+
+def _exported_eval_result(
+    step: ScenarioStep,
+    result: dict[str, Any],
+    context: RedactionContext,
+) -> dict[str, Any]:
+    """Expose an opted-in eval value after redaction and a size bound.
+
+    The value is page-derived and stays untrusted data: registered secrets,
+    URLs and sensitive keys are still redacted, and an oversized value is
+    replaced by its size rather than truncated mid-structure.
+    """
+    path = f"$.steps[{step.index}].result.value"
+    safe = redact_tree(result.get("value"), context=context, path=path)
+    encoded = json.dumps(safe, ensure_ascii=False, separators=(",", ":"), default=str)
+    size = len(encoded.encode("utf-8"))
+    if size > MAX_EXPORTED_EVAL_BYTES:
+        context.mark(path)
+        return {
+            "value": None,
+            "value_exported": True,
+            "value_truncated": True,
+            "value_bytes": size,
+        }
+    return {"value": safe, "value_exported": True}
 
 
 def _wait_text(client: CDPClient, selector: str, expected: str, timeout: float) -> dict[str, Any]:

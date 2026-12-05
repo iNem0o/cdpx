@@ -508,6 +508,17 @@ Supported executable schema (`cdpx.scenario/v1`):
   complete frame lookup, focus, origin guards, key sequence and pacing consume
   the scenario `--timeout`; expiration stops before the next browser effect.
   Clearing is deliberately unsupported.
+- `eval` accepts a script string, or `{expression, export}`. By default the
+  result and any error are masked in step results and evidence
+  (`value_masked: true`). `export: true` is an explicit opt-in that exposes
+  the result as `value` with `value_exported: true` — for instance a
+  measured box, a computed label or a feature flag kept next to the
+  screenshots. The exported value is untrusted page data: it still goes
+  through redaction (registered secrets, URLs, sensitive keys), it is
+  replaced by `value_truncated: true` and its `value_bytes` beyond 65,536
+  bytes of compact JSON, and errors stay masked. `scenario validate` flags
+  such steps with `exports_result: true`. An exported value never feeds
+  later steps: scenarios have no variables.
 - Capture preparation, for deterministic screenshots: `hide` takes one CSS
   selector or a list of at most 50 and adds a `visibility: hidden !important`
   rule, so current **and later** matches (toasts, banners) disappear without
