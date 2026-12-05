@@ -13,6 +13,9 @@ cdpx uses semantic versioning.
 - The Symfony reference application behind the Symfony runtime gate now runs
   Symfony 8.1 with DoctrineBundle 3 on PHP 8.4+, instead of a mix of Symfony
   7.4 and 8.x components.
+- The pinned Chromium is now resolved from a frozen snapshot.debian.org view
+  of Debian Bookworm security, so image builds stay reproducible after Debian
+  replaces the package.
 
 ## [0.3.1] — 2026-09-12
 

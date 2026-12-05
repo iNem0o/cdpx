@@ -71,6 +71,31 @@ databases or test-data namespaces when their browser actions mutate state.
 proof scripts. Public instructions and CI must call `./dev`; new behavior is
 registered once in `tools/harness.py`, not independently in Make and YAML.
 
+## Pinned Chromium
+
+The `browser-base` stage of the `Dockerfile` installs one exact Chromium
+build, `CHROMIUM_VERSION`, for amd64 and arm64. Debian security keeps only
+the latest Chromium build, so the stage adds a frozen
+[snapshot.debian.org](https://snapshot.debian.org/) view of
+`bookworm-security`, selected by `CHROMIUM_SNAPSHOT`, next to the live
+sources. The pinned package therefore stays installable after Debian
+publishes a newer one. The snapshot source is verified with the Debian
+archive keyring; `Check-Valid-Until: no` accepts its frozen, expired
+`Release` file, and apt retries absorb the slower snapshot mirror.
+
+To bump:
+
+1. take the new `~deb12u` version from
+   `https://snapshot.debian.org/mr/package/chromium/`;
+2. list its files with
+   `curl -s 'https://snapshot.debian.org/mr/package/chromium/<version>/binfiles/chromium/<version>?fileinfo=1'`
+   and note the latest `first_seen` timestamp of the amd64 and arm64
+   packages;
+3. pick the first `debian-security` snapshot at or after that time from
+   `https://snapshot.debian.org/archive/debian-security/?year=<YYYY>&month=<MM>`;
+4. set `CHROMIUM_VERSION` and `CHROMIUM_SNAPSHOT` together, then run
+   `./dev setup` and `./dev check`.
+
 ## CI and the Docker socket
 
 CI invokes `./dev`, exactly like a contributor. Development and CI mount the

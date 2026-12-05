@@ -8,13 +8,27 @@ FROM ${UV_IMAGE} AS uv
 FROM ${DOCKER_CLI_IMAGE} AS docker-cli
 
 FROM ${PYTHON_IMAGE} AS browser-base
+# Debian security only keeps the latest Chromium build, so the pinned version
+# is resolved from a frozen snapshot.debian.org view of bookworm-security in
+# addition to the live sources. Bump both values together; see
+# docs/DEVELOPMENT.md#pinned-chromium.
 ARG CHROMIUM_VERSION=156.0.8078.129-1~deb12u1
+ARG CHROMIUM_SNAPSHOT=20261204T182445Z
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     CHROME_BIN=/usr/bin/chromium
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
+RUN printf '%s\n' \
+        'Types: deb' \
+        "URIs: http://snapshot.debian.org/archive/debian-security/${CHROMIUM_SNAPSHOT}" \
+        'Suites: bookworm-security' \
+        'Components: main' \
+        'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+        'Check-Valid-Until: no' \
+        > /etc/apt/sources.list.d/chromium-snapshot.sources \
+    && apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         "chromium=${CHROMIUM_VERSION}" \
+        "chromium-common=${CHROMIUM_VERSION}" \
         ca-certificates \
         libnss3-tools \
     && rm -rf /var/lib/apt/lists/*
