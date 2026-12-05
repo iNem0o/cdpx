@@ -80,6 +80,10 @@ cdpx uses semantic versioning.
 
 ### Fixed
 
+- `cdpx goto`, the `goto` action and the scenario `goto` step no longer
+  hang until the deadline on a same-document navigation (fragment or SPA
+  hash route): when Chrome returns no `loaderId`, no lifecycle event will
+  fire, so navigation returns at once with `"same_document": true`.
 - The published `schemas/scenario-fragment-v1.json` now declares the
   `viewport` step (`desktop` or `mobile`) that the scenario parser already
   accepted, so a schema-validated scenario no longer rejects a journey the

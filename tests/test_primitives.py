@@ -89,6 +89,29 @@ def test_navigate_shares_one_deadline_across_protocol_calls(monkeypatch):
     assert timed.timeouts == [9.0, 8.0, 7.0]
 
 
+def test_navigate_returns_on_same_document_navigation_without_waiting():
+    """A fragment/hash-route goto has no loaderId and fires no load event:
+    navigate must return instead of waiting for the whole deadline."""
+
+    class HashClient:
+        def __init__(self):
+            self.waited = []
+
+        def send(self, method, params=None, timeout=30.0):
+            if method == "Page.navigate":
+                return {"frameId": "FRAME1"}
+            return {}
+
+        def wait_event(self, name, timeout=30.0):
+            self.waited.append(name)
+            raise AssertionError("same-document navigation must not wait")
+
+    hashed = HashClient()
+    res = nav.navigate(cast(CDPClient, hashed), "http://site.test/admin#/sw/product/index")
+    assert res["ok"] is True and res["same_document"] is True and res["loaderId"] is None
+    assert hashed.waited == []
+
+
 def test_navigate_raises_typed_error_with_failed_result(client, monkeypatch):
     real_send = client.send
 

@@ -167,7 +167,12 @@ Errors and gotchas: if Chrome refuses the navigation (DNS, connection
 refused), the output carries `"ok":false` with `errorText` populated
 (e.g. `net::ERR_CONNECTION_REFUSED`) — check `ok`, not just the exit
 code. A lifecycle event that never arrives within the allotted time
-(global `--timeout` option) triggers an exit 1. `--wait none` guarantees
+(global `--timeout` option) triggers an exit 1. A same-document navigation
+(only the fragment changes, e.g. a SPA hash route such as
+`/admin#/sw/product/index`) creates no document and fires no lifecycle
+event: Chrome omits its `loaderId`, so `goto` returns at once with
+`"same_document":true` instead of waiting; follow it with `cdpx wait` for
+the route's content. `--wait none` guarantees
 nothing about the DOM state: reserve it for cases chained with `cdpx
 wait`. The destination is checked before connecting, then
 `window.location.href` is read back after navigation: a redirect

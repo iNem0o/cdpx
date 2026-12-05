@@ -79,7 +79,11 @@ def navigate(
         "waited": wait,
     }
     raise_for_navigation_error(res, url, wait=wait)
-    if wait in WAIT_EVENTS:
+    if not res.get("loaderId"):
+        # Chrome omits loaderId for a same-document navigation (fragment or
+        # hash route): no new document, so no load event will ever fire.
+        out["same_document"] = True
+    elif wait in WAIT_EVENTS:
         client.wait_event(WAIT_EVENTS[wait], timeout=remaining())
     out["ok"] = True
     out["elapsed_ms"] = round((time.monotonic() - started) * 1000, 1)

@@ -3878,6 +3878,18 @@ def test_wait_hidden_then_hover_real(page):
     )
 
 
+def test_goto_hash_route_returns_without_waiting_for_load_real(page):
+    """Regression: a goto that only changes the fragment (SPA hash route,
+    e.g. Shopware Administration `#/sw/product/index`) used to wait for a
+    load event that never fires and time out."""
+    c, base = page
+    nav.navigate(c, f"{base}/capture.html")
+    res = nav.navigate(c, f"{base}/capture.html#/sw/product/index", timeout=5)
+    assert res["ok"] is True and res.get("same_document") is True
+    assert res["elapsed_ms"] < 2000
+    assert js.evaluate(c, "location.hash") == "#/sw/product/index"
+
+
 def test_json_endpoint_reachable_from_page(page):
     """The fixture server is reachable from the page's context: a real
     same-origin fetch succeeds and returns the expected JSON."""
