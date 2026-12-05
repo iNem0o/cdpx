@@ -312,6 +312,7 @@ class MockCDP:
                         "before": {"x": 0, "y": 0, "max_x": 0, "max_y": 2000},
                         "after": {"x": 0, "y": 1200, "max_x": 0, "max_y": 2000},
                         "rect": {"x": 10, "y": 0, "width": 300, "height": 200},
+                        "rendered": True,
                         "viewport": {"width": 800, "height": 600},
                     }
                 )

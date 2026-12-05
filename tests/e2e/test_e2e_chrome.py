@@ -3912,6 +3912,12 @@ def test_scroll_cli_reveals_card_and_scrolls_container_real(cli_page, evidence_c
     end = cli_json(session, "scroll", "--to", "bottom")
     assert end["y"] == end["max_y"] > 2000
 
+    #: a matched element that cannot appear in a capture is never reported
+    #: in the viewport: display:none through an ancestor, visibility hidden
+    for selector in ("#nested", "#ghost"):
+        hidden = cli_json(session, "scroll", "--selector", selector)
+        assert hidden["in_viewport"] is False, (selector, hidden)
+
 
 def test_wait_hidden_then_hover_real(page):
     """In real Chrome, wait --hidden returns once the overlay stops

@@ -49,11 +49,21 @@ _SCROLL_EXPR = r"""
     const before = read(null);
     element.scrollIntoView({block: spec.block, inline: "nearest", behavior: "instant"});
     const box = element.getBoundingClientRect();
+    // display:none (on the element or an ancestor) leaves an empty box at
+    // the origin and visibility hidden/collapse renders nothing: neither
+    // can appear in a capture, whatever its coordinates say.
+    const style = window.getComputedStyle(element);
+    const rendered = style.display !== "none"
+      && style.visibility !== "hidden"
+      && style.visibility !== "collapse"
+      && box.width > 0
+      && box.height > 0;
     return JSON.stringify({
       found: true,
       before,
       after: read(null),
       rect: {x: box.x, y: box.y, width: box.width, height: box.height},
+      rendered,
       viewport: {width: window.innerWidth, height: window.innerHeight}
     });
   }
@@ -141,7 +151,10 @@ def scroll(
             width, height = _number(viewport.get("width")), _number(viewport.get("height"))
             result["rect"] = box
             result["in_viewport"] = (
-                box["x"] >= 0
+                state.get("rendered") is True
+                and box["width"] > 0
+                and box["height"] > 0
+                and box["x"] >= 0
                 and box["y"] >= 0
                 and box["x"] + box["width"] <= width
                 and box["y"] + box["height"] <= height

@@ -1488,6 +1488,33 @@ def test_scroll_missing_element_exits_1(mock, capsys):
     assert code == 1 and "selector not found: #nope" in err
 
 
+@pytest.mark.parametrize(
+    ("rendered", "rect"),
+    [
+        #: display:none (itself or an ancestor): an empty box at the origin
+        (False, {"x": 0, "y": 0, "width": 0, "height": 0}),
+        #: visibility:hidden keeps its box but renders nothing
+        (False, {"x": 10, "y": 0, "width": 300, "height": 200}),
+        #: an empty box is never visible, whatever the template says
+        (True, {"x": 0, "y": 0, "width": 0, "height": 0}),
+    ],
+)
+def test_scroll_never_reports_a_non_rendered_element_in_viewport(mock, capsys, rendered, rect):
+    position = {"x": 0, "y": 0, "max_x": 0, "max_y": 2000}
+    state = {
+        "found": True,
+        "before": position,
+        "after": position,
+        "rect": rect,
+        "rendered": rendered,
+        "viewport": {"width": 800, "height": 600},
+    }
+    mock.on_eval("__cdpx_scroll", json.dumps(state))
+    code, out, err = run(mock, capsys, "scroll", "--selector", "#hidden")
+    assert code == 0, err
+    assert json.loads(out)["in_viewport"] is False
+
+
 def test_scroll_reports_no_move_at_the_end_of_the_document(mock, capsys):
     position = {"x": 0, "y": 2000, "max_x": 0, "max_y": 2000}
     state = {"found": True, "before": position, "after": position}

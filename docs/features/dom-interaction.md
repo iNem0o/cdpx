@@ -357,7 +357,9 @@ cdpx scroll --to bottom --container ".sw-modal__body"
 scrolled element, `max_x`/`max_y` its scrollable bounds, and `moved` tells
 whether the position changed — `false` at the end of the document is not an
 error. With `--selector`, `rect` is the element box in viewport coordinates
-and `in_viewport` is true when the whole box is visible. `--by` adds
+and `in_viewport` is true when the element is rendered (not `display:
+none`, itself or through an ancestor, nor `visibility: hidden`, with a
+non-empty box) and its whole box lies inside the viewport. `--by` adds
 `delta`, `--to top|bottom` adds `position`, and `container` echoes the
 scrolled element (`null` for the page).
 
