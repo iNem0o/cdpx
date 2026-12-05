@@ -5,16 +5,81 @@ cdpx uses semantic versioning.
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- `profiler` returned `major: null` for every `shopware_feature_flags` row on
-  Shopware 6.7.16+, whose "Parent major" column shows a version such as
-  `v6.8.0.0` or `–` instead of a checkmark/x icon. `major` stays a boolean,
-  true when a parent major version is shown; the icon column of older
-  Shopware versions is still recognized.
+- `screenshot --selector CSS [--padding PX]` crops the capture to one
+  element box and `screenshot --clip X,Y,W,H` to a document region. The
+  page is neither scrolled nor modified; a visible region is captured
+  without `captureBeyondViewport`. The output adds `clip` (and `selector`,
+  `padding`). Scenario `capture`/`artifacts` lists accept the same options
+  as `{screenshot: {selector, padding}}`, `{screenshot: {clip: {...}}}` or
+  `{screenshot: {full_page: true}}`; several screenshots at one checkpoint
+  are numbered `-2`, `-3` after the first, which keeps its historical name.
+- Scenario steps `hide`, `mask` and `disable_animations` prepare a
+  deterministic capture without hand-written eval: `hide` adds a
+  `visibility: hidden !important` rule for current and later matches,
+  `mask` paints opaque boxes (`#FF00FF` by default) over the current
+  matches, and `disable_animations` settles running animations and zeroes
+  CSS animation/transition timings. They run a closed, data-only template
+  and require `privileged` authority, like `eval` and emulation.
+- Scenario `context.clock` (`frozen_at` with an explicit offset,
+  `timezone`) freezes `new Date()`, `Date()` and `Date.now()` in every
+  journey document and overrides the time zone; `context.init_scripts`
+  runs up to 10 workspace-confined UTF-8 files before page scripts. Both are
+  registered through `Page.addScriptToEvaluateOnNewDocument` before the
+  first step, removed before the run reports, and require `privileged`.
+  Init scripts are composition dependencies with the new
+  `kind: "init_script"`, so they enter the scenario digest;
+  `scenario validate` reports `clock` and `init_scripts` (path and SHA-256
+  only).
+- Scenario steps `screencast_start`/`screencast_stop` record
+  `Page.startScreencast` frames, acknowledged as soon as cdpx reads them,
+  into `NNN-label-screencast/` with a `cdpx.screencast/v1` manifest
+  (timestamps, offsets, hashes) and an ffmpeg concat list. Frames are
+  `opaque-restricted`, bounded by `max_frames`, deleted when the next origin
+  check refuses the document, never written once the stop is requested
+  (frames Chrome still sends are only acknowledged), and refused around
+  `frame_type`. `wait_ms`
+  now reads the CDP socket while waiting instead of sleeping, so late events
+  are buffered for the passive collectors.
+- A scenario `eval` step may be written `{expression, export: true}` to
+  expose its result as `value` with `value_exported: true`. The default
+  string form, `export: false` and every eval error stay masked; an exported
+  value is still redacted, bounded to 65,536 bytes of compact JSON
+  (`value_truncated`/`value_bytes` beyond) and flagged by
+  `scenario validate` as `exports_result: true`.
+- `CDPClient.set_event_handler` and `CDPClient.send_detached` let a
+  primitive consume an event type during any read and send fire-and-forget
+  commands; `SecureArtifactWriter.write_bytes(defer_manifest=True)`,
+  `flush_manifest()` and `discard()` support bursts of artifacts.
+
+- `cdpx hover <selector>` moves the trusted pointer to an element centre
+  (one `mouseMoved`, same actionability as `click` except `enabled`,
+  `interaction` authority) and `cdpx wait <selector> --hidden` waits until
+  no rendered element matches. Both are part of the composed action
+  language (`hover <selector>`, `wait <selector> --hidden`), so `record`,
+  `replay`, `dom-diff` and `emulate` accept them, and scenarios gain
+  `hover` and `wait_hidden` steps. Existing `cdpx.record/v2` journals are
+  unchanged and still replay. The CLI contract, proof gate and site now
+  count 33 commands.
+
+- The launcher accepts a leading `--workspace DIR` (or `CDPX_WORKSPACE`
+  on the host) to choose the workspace instead of the Git root, e.g. a
+  sub-project of a monorepo. The directory is canonicalized, must contain
+  the current directory and cannot be `/`; invalid values exit 2. Without
+  either, discovery is unchanged.
 
 ### Changed
 
+- Registered-secret redaction is now exact-value. A secret of 16 characters
+  or more is still masked anywhere, including inside a longer token; a
+  shorter secret is masked wherever it appears as a whole token (neighbours
+  other than letters, digits, `_` and `-`). A weak secret such as
+  `shopware` no longer rewrites artifact paths like
+  `/home/dev/shopware-rag-poc/...` into `/home/dev/***-rag-poc/...`, while
+  quoted values, `key=value` pairs, path segments, URL components and free
+  text keep being masked. Bearer/JWT, header, cookie and URL rules are
+  unchanged.
 - Runtime and development images now pin Chromium 156.0.8078.129 from Debian
   Bookworm security after the previous pinned package (152.0.7977.82) left
   the repository, which broke every image build.
@@ -29,6 +94,27 @@ cdpx uses semantic versioning.
   Twig, so `composer audit` reports no advisory.
 - Dependabot groups Symfony packages of the Symfony reference application and
   now also watches the Shopware reference application.
+
+### Fixed
+
+- `cdpx goto`, the `goto` action and the scenario `goto` step no longer
+  hang until the deadline on a same-document navigation (fragment or SPA
+  hash route): when Chrome returns no `loaderId`, no lifecycle event will
+  fire, so navigation returns at once with `"same_document": true`.
+- The published `schemas/scenario-fragment-v1.json` now declares the
+  `viewport` step (`desktop` or `mobile`) that the scenario parser already
+  accepted, so a schema-validated scenario no longer rejects a journey the
+  CLI runs. A contract test now requires one schema step definition per
+  parser verb.
+- `scenario validate` reported `required_authority: "observation"` for a
+  scenario whose only elevated step was `viewport`, while `scenario run`
+  required `privileged`. The static plan now uses the same classification as
+  the run preflight.
+- `profiler` returned `major: null` for every `shopware_feature_flags` row on
+  Shopware 6.7.16+, whose "Parent major" column shows a version such as
+  `v6.8.0.0` or `–` instead of a checkmark/x icon. `major` stays a boolean,
+  true when a parent major version is shown; the icon column of older
+  Shopware versions is still recognized.
 
 ## [0.3.1] — 2026-09-12
 

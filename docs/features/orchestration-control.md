@@ -260,7 +260,8 @@ Command-specific options:
   conditions and CPU rate. Used without a preset.
 - `action` (after `--`): composed action executed under emulation —
   `goto <url>`, `wait <selector>`, `click <selector>`,
-  `type <selector> <text> [--clear] [--key-events]`, `key <key>`, `eval <js>`.
+  `type <selector> <text> [--clear] [--key-events]`, `key <key>`, `eval <js>`,
+  `hover <selector>`, `wait <selector> --hidden`.
 
 ```bash
 cdpx emulate mobile -- goto http://demo.test/
@@ -448,15 +449,46 @@ Supported executable schema (`cdpx.scenario/v1`):
   They wrap every `goto` and trusted `click`, require `privileged`, clean up
   Fetch after each action, and aggregate bounded hits plus matched/effective
   counts in the result.
-- Steps: `goto`, `wait_visible`, `click`, `type`, `frame_type`, `key`, `eval`,
-  `wait_text`, `wait_ms`, `viewport`. `wait_ms` is a 0..60000 integer and must fit the
+- `context.clock`: optional `{frozen_at, timezone}` for deterministic
+  captures. `frozen_at` is an ISO 8601 instant with an explicit offset
+  (`2026-03-01T09:30:00+01:00` or `...Z`): every journey document then sees
+  `new Date()`, `Date()` and `Date.now()` return that instant, so relative
+  labels such as "11 minutes ago" render identically on every run. Dates built
+  from explicit arguments, `Date.parse`, timers and `performance.now()` are
+  untouched. `timezone` is an IANA identifier applied through
+  `Emulation.setTimezoneOverride`.
+- `context.init_scripts`: optional list of at most 10 UTF-8 script files
+  (1,000,000 bytes each) run before the page's own scripts in every journey
+  document, in declared order — to stub `Math.random`, seed feature flags or
+  silence a greeting rotation. Paths follow the `include` rules: relative to
+  the scenario file, static, confined to the scenario root. Each script is a
+  composition dependency (`kind: "init_script"`) with its SHA-256, so it is
+  part of the scenario digest; outputs carry the path and hash, never the
+  source.
+
+  Both use `Page.addScriptToEvaluateOnNewDocument`, registered before the
+  first step and removed before the run reports, even after a failure. They
+  apply from the next document onward (start the journey with a `goto`) and
+  belong to the scenario's CDP connection: there is no session-wide init
+  script, because every CLI command opens its own connection. Running code in
+  every document is a privileged capability, so either key requires
+  `privileged`; `scenario validate` reports it with the clock and the script
+  hashes.
+- Steps: `goto`, `wait_visible`, `wait_hidden`, `click`, `hover`, `type`,
+  `frame_type`, `key`, `eval`,
+  `wait_text`, `wait_ms`, `viewport`, `hide`, `mask`, `disable_animations`,
+  `screencast_start`, `screencast_stop`. `wait_ms` is a 0..60000 integer and must fit the
   per-step scenario `--timeout`. `wait_visible` requires an element that is attached,
   rendered, visible and has a non-zero box; its deadline is the bounded
-  scenario `--timeout`. `viewport` is `desktop` or `mobile` and applies that
+  scenario `--timeout`. `wait_hidden` is its inverse (the first match is
+  absent, detached, hidden or has an empty box) with the same deadline, for
+  spinners and overlays. `hover` moves the trusted pointer over an element
+  like `cdpx hover` and requires `interaction`. `viewport` is `desktop` or `mobile` and applies that
   profile's device metrics (desktop 1440x900 scale factor 1, mobile 390x844
   scale factor 3) from that step onward — evidence lanes capture the desktop
   and mobile variants of one outcome in a single run; it carries no UA,
-  network or CPU override. `type` accepts only
+  network or CPU override. Like the CLI `emulate` command, a `viewport` step
+  requires `privileged`, and `scenario validate` reports it. `type` accepts only
   `{selector, secret_ref, clear, mode}` and prevalidates the environment
   reference. `mode` defaults to `insert_text`; `key_events` emits a trusted
   key sequence for each printable ASCII character so segmented controls can
@@ -481,6 +513,57 @@ Supported executable schema (`cdpx.scenario/v1`):
   complete frame lookup, focus, origin guards, key sequence and pacing consume
   the scenario `--timeout`; expiration stops before the next browser effect.
   Clearing is deliberately unsupported.
+- `eval` accepts a script string, or `{expression, export}`. By default the
+  result and any error are masked in step results and evidence
+  (`value_masked: true`). `export: true` is an explicit opt-in that exposes
+  the result as `value` with `value_exported: true` — for instance a
+  measured box, a computed label or a feature flag kept next to the
+  screenshots. The exported value is untrusted page data: it still goes
+  through redaction (registered secrets, URLs, sensitive keys), it is
+  replaced by `value_truncated: true` and its `value_bytes` beyond 65,536
+  bytes of compact JSON, and errors stay masked. `scenario validate` flags
+  such steps with `exports_result: true`. An exported value never feeds
+  later steps: scenarios have no variables.
+- Capture preparation, for deterministic screenshots: `hide` takes one CSS
+  selector or a list of at most 50 and adds a `visibility: hidden !important`
+  rule, so current **and later** matches (toasts, banners) disappear without
+  moving the layout. `mask` takes the same selectors, or
+  `{selectors, color}` with a `#RGB`/`#RRGGBB` colour (default `#FF00FF`),
+  and paints an opaque box over each current match at its measured position
+  (re-run it after the layout changes). `disable_animations: true` settles
+  running Web Animations (finite ones jump to their end state, infinite ones
+  are cancelled) and zeroes CSS animation/transition timings and the caret.
+  Effects last until the document is replaced: repeat them after a `goto`.
+  Selectors and colour travel as JSON data into a closed template; rules
+  are inserted one by one through `CSSStyleSheet.insertRule`, and `{`, `}`,
+  `<` and `/*` are refused in selectors. An invalid selector fails the step.
+  Because they rewrite the page presentation, these steps require
+  `privileged`, like `eval` and emulation.
+- Screencast: `screencast_start` (`true` or `{format: jpeg|png, quality:
+  1-100, max_width, max_height: 1-4096, every_nth_frame: 1-60, max_frames:
+  1-2000}`, defaults jpeg, quality 80, 600 frames) starts
+  `Page.startScreencast`; `screencast_stop: true` ends it. Chrome sends the
+  next frame only after the previous one is acknowledged, and cdpx
+  acknowledges while it reads the CDP socket — during actions, waits
+  (`wait_ms` keeps reading) and the per-step settle — so frames follow what
+  the journey does rather than a fixed frame rate. Frames beyond
+  `max_frames` are acknowledged and counted in `dropped_frames`. At most one
+  screencast is active; a screencast still running at the end stops before
+  the final proofs. The frames land in `NNN-label-screencast/` as
+  `frame-000001.jpeg`… (`opaque-restricted`), with a `manifest.json`
+  (`cdpx.screencast/v1`: options, per-frame `timestamp`, `offset_ms`, size,
+  SHA-256 and viewport metadata) and an ffmpeg `frames.ffconcat` list using
+  the real frame durations (`internal`). The `screencast` artifact in the
+  result points at the manifest and reports `frame_count`, `dropped_frames`,
+  `discarded_frames` and `frames_dir`. Frames read after the last
+  allowed-origin checkpoint are deleted (`discarded_frames`) when the next
+  origin check refuses the document. Recording ends when the stop is
+  requested: frames Chrome still sends before the `Page.stopScreencast`
+  reply are acknowledged but never written. A screencast cannot be active
+  during or start after `frame_type`. cdpx ships no video encoder; assemble
+  the frames on a reviewer machine with
+  `ffmpeg -f concat -safe 0 -i frames.ffconcat -fps_mode vfr -pix_fmt yuv420p screencast.mp4`
+  run inside the frames directory.
 - `capture` on a step: a list among `screenshot`, `console`, `network`,
   `profiler`, `vitals`. A vitals capture reads a collector that was
   registered before the first navigation (every journey document is
@@ -494,6 +577,14 @@ Supported executable schema (`cdpx.scenario/v1`):
   These proofs are collected immediately after the step, even
   if the step fails. `profiler` also accepts the structured form documented
   below; only one profiler capture is allowed at each checkpoint.
+  `screenshot` also accepts a structured form, `{screenshot: {selector,
+  padding}}`, `{screenshot: {clip: {x, y, width, height}}}` or
+  `{screenshot: {full_page: true}}`, with the same semantics as the CLI
+  `screenshot --selector/--clip/--full-page` options. A checkpoint may hold
+  several screenshots: the first keeps the `NNN-label-screenshot.png` name,
+  the next ones are suffixed `-2`, `-3`, and each artifact records its
+  `clip`/`selector`/`padding`. A missing element is an `artifact_failed`
+  finding, like any other unavailable proof.
 - Assertions: `no_console_errors`, `network_errors_max`, `text_contains`.
 - `artifacts`: same types as `capture`, collected at the end of the
   scenario.
@@ -538,6 +629,24 @@ artifacts:
   - network
   - profiler
   - vitals
+```
+
+Documentation crops at one checkpoint, after removing volatile UI:
+
+```yaml
+context:
+  base_url: "${SHOP_URL:-http://shop.localhost}"
+  clock: {frozen_at: "2026-03-01T09:30:00+01:00", timezone: Europe/Paris}
+  init_scripts: [support/stable-random.js]
+steps:
+  - hide: [".sw-notification-center", ".sw-admin-menu__user-name"]
+  - mask: {selectors: [".sw-avatar"], color: "#E0E0E0"}
+  - disable_animations: true
+  - label: rule_builder
+    wait_visible: ".sw-condition-tree"
+    capture:
+      - screenshot: {selector: ".sw-condition-tree", padding: 8}
+      - screenshot: {clip: {x: 0, y: 0, width: 1440, height: 120}}
 ```
 
 A profiler capture may select panels and the last observed request matching
@@ -670,7 +779,8 @@ runs, console, network and profiler collected by `cdpx scenario run`.
   `frame_type` can focus and type into a single-field cross-origin iframe but
   cannot read or clear its contents.
 - Record/replay executes real actions but the action language remains
-  deliberately compact (goto, wait, click, type, key, eval) — it is not a
+  deliberately compact (goto, wait [--hidden], click, hover, type, key,
+  eval, viewport) — it is not a
   full browser macro language.
 - Replay compares recorded results outside volatile fields; an identical
   result alone does not guarantee the expected business effect. Add an

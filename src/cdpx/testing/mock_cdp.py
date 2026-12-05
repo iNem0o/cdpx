@@ -79,6 +79,13 @@ class MockCDP:
         self.fetch_resolution_script: list[dict] = []  # events emitted during a Fetch verdict
         self.fetch_disable_script: list[dict] = []  # events emitted after Fetch.disable responds
         self.new_document_scripts: dict[str, str] = {}  # identifier -> registered source
+        # Screencast: like Chrome, the next frame is pushed only after the
+        # previous one is acknowledged, until `screencast_frames` are sent.
+        self.screencast_frames = 3
+        # Frames Chrome still pushes between the stop request and its reply.
+        self.screencast_frames_before_stop_reply = 0
+        self._screencast_sent = 0
+        self._screencast_active = False
         self._world_context_ids: dict[str, int] = {}
         self._rgaa_world_targets: set[str] = set()
         # Direct target WebSockets are distinct CDP sessions; Fetch state does not
@@ -234,7 +241,12 @@ class MockCDP:
                             and params.get("type") == "mouseReleased"
                         )
                         or method
-                        in {"Fetch.continueRequest", "Fetch.failRequest", "Fetch.fulfillRequest"}
+                        in {
+                            "Fetch.continueRequest",
+                            "Fetch.failRequest",
+                            "Fetch.fulfillRequest",
+                            "Page.stopScreencast",
+                        }
                     )
                     if events_before_response:
                         for ev in events:
@@ -278,6 +290,17 @@ class MockCDP:
                     return {"result": {"type": type(value).__name__, "value": value}}, None, events
             if "window.location.href" in expr:
                 value = self.targets.get(tid, {}).get("url", "about:blank")
+                return {"result": {"type": "str", "value": value}}, None, events
+            if "__cdpx_capture_geometry" in expr:
+                # Default page: an 800x600 viewport at the document origin
+                # and a 100x50 element at (10, 20) for any selector.
+                value = json.dumps(
+                    {
+                        "viewport": {"x": 0, "y": 0, "width": 800, "height": 600},
+                        "found": True,
+                        "box": {"x": 10, "y": 20, "width": 100, "height": 50},
+                    }
+                )
                 return {"result": {"type": "str", "value": value}}, None, events
             if "__cdpx_rgaa_environment" in expr:
                 value = json.dumps(
@@ -428,6 +451,22 @@ class MockCDP:
             self.fetch_disable_script = []
             return {}, None, events
 
+        if method == "Page.startScreencast":
+            self._screencast_active = True
+            self._screencast_sent = 0
+            events.extend(self._next_screencast_frame())
+            return {}, None, events
+        if method == "Page.screencastFrameAck":
+            if self._screencast_active:
+                events.extend(self._next_screencast_frame())
+            return {}, None, events
+        if method == "Page.stopScreencast":
+            if self._screencast_active:
+                for _ in range(self.screencast_frames_before_stop_reply):
+                    events.append(self._screencast_frame())
+            self._screencast_active = False
+            return {}, None, events
+
         if method == "Page.captureScreenshot":
             return {"data": base64.b64encode(TINY_PNG).decode()}, None, events
         if method == "Page.printToPDF":
@@ -498,6 +537,7 @@ class MockCDP:
             "Emulation.setDeviceMetricsOverride",
             "Emulation.setUserAgentOverride",
             "Emulation.setCPUThrottlingRate",
+            "Emulation.setTimezoneOverride",
             "Network.emulateNetworkConditions",
             "Page.removeScriptToEvaluateOnNewDocument",
             "Profiler.enable",
@@ -521,6 +561,30 @@ class MockCDP:
             )
 
         return None, {"code": -32601, "message": f"'{method}' wasn't found"}, events
+
+    def _next_screencast_frame(self) -> list[dict]:
+        if self._screencast_sent >= self.screencast_frames:
+            return []
+        return [self._screencast_frame()]
+
+    def _screencast_frame(self) -> dict:
+        self._screencast_sent += 1
+        return {
+            "method": "Page.screencastFrame",
+            "params": {
+                "data": base64.b64encode(TINY_PNG).decode(),
+                "sessionId": self._screencast_sent,
+                "metadata": {
+                    "offsetTop": 0,
+                    "pageScaleFactor": 1,
+                    "deviceWidth": 800,
+                    "deviceHeight": 600,
+                    "scrollOffsetX": 0,
+                    "scrollOffsetY": 0,
+                    "timestamp": 1000.0 + self._screencast_sent * 0.04,
+                },
+            },
+        }
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - supervised process

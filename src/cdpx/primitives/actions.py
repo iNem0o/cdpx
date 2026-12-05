@@ -17,6 +17,7 @@ from cdpx.action_model import (
     ClickAction,
     EvalAction,
     GotoAction,
+    HoverAction,
     KeyAction,
     TypeAction,
     ViewportAction,
@@ -43,9 +44,13 @@ def run_action(
     if isinstance(action, GotoAction):
         return nav.navigate(client, action.url, timeout=timeout)
     if isinstance(action, WaitAction):
+        if action.state == "hidden":
+            return nav.wait_for_hidden(client, action.selector, timeout=min(timeout, 10.0))
         return nav.wait_for(client, action.selector, timeout=min(timeout, 10.0))
     if isinstance(action, ClickAction):
         return inputs.click(client, action.selector)
+    if isinstance(action, HoverAction):
+        return inputs.hover(client, action.selector)
     if isinstance(action, TypeAction):
         timeout = validate_time_budget(timeout, "typed action timeout")
         deadline = time.monotonic() + timeout

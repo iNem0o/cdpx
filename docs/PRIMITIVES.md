@@ -32,6 +32,7 @@ content never has authority over these parameters.
 | `cdpx version` | check the targeted Chrome before acting | never act on an unknown browser |
 | `cdpx goto <url> [--wait load\|domcontentloaded\|none]` | navigate and know when the page is ready | without a lifecycle wait, the agent observes intermediate states |
 | `cdpx wait <selector>` | wait for an element (SPA, injected content) | fixture `spa.html`: `#late-content` only exists after 300ms; the load event isn't enough |
+| `cdpx wait <selector> --hidden` | wait for a spinner, overlay or toast to go away | a capture or click taken while a loader still covers the page records a transient state |
 
 `tabs list` returns a `{tabs, count}` object in order to respect the root
 JSON contract and to actually apply `--limit` with truncation metadata.
@@ -50,6 +51,7 @@ cdpx --timeout 5 wait "#offcanvas-cart"
 | `cdpx count <selector>` | cheap assertion ("there really are 12 products") | quick check loop after an action |
 | `cdpx eval <js>\|--file probe.js\|--stdin [--await]` | root primitive: everything else | file/stdin avoid shell quoting; output retains only source kind and SHA-256, never a copy of the script |
 | `cdpx click <selector>` | click via the Input domain (trusted) | requires attached, visible, enabled, stable, a non-zero box, and a center hit-test |
+| `cdpx hover <selector>` | trusted pointer over an element: `:hover`, menus, tooltips | same actionability as `click` except `enabled` (a tooltip may explain a disabled control); one `mouseMoved`, no press |
 | `cdpx type <selector> --secret-env NAME [--clear] [--key-events]` | fill a field from an environment reference | defaults to IME-safe `Input.insertText`; `--key-events` emits one trusted key sequence per printable ASCII character for segmented controls and rechecks the allowed origin between events |
 | `cdpx key <key>` | validation, clearing, keyboard navigation | Enter/Space, Backspace/Delete, Tab/Escape, Home/End, PageUp/PageDown, and arrows; unambiguous casing aliases such as `PAGEDOWN` normalize to the canonical name |
 
@@ -64,7 +66,7 @@ cdpx text "#result"
 
 | CLI | Use case | Why |
 |---|---|---|
-| `cdpx screenshot [-o f.png] [--full-page] [--format png\|jpeg]` | pixel vision: CSS bugs, rendering | when text isn't enough; JPEG to lighten the load |
+| `cdpx screenshot [-o f.png] [--full-page\|--selector css\|--clip x,y,w,h] [--padding px] [--format png\|jpeg]` | pixel vision: CSS bugs, rendering, documentation crops | when text isn't enough; an element or region crop keeps only the relevant pixels; JPEG to lighten the load |
 | `cdpx pdf [-o f.pdf]` | freeze a page as PDF | printable proof of state, print rendering |
 | `cdpx console [--duration s]` | logs + JS exceptions | THE missing feedback: a broken front end shows up in the console first |
 | `cdpx console --follow --max N` | NDJSON stream of logs | continuous agentic loop, boundable via `--max` |

@@ -37,6 +37,7 @@ class CommandOptions:
     url: str | None = None
     wait: NavigationWait = "load"
     selector: str | None = None
+    hidden: bool = False
     expression: str | None = None
     expression_file: str | None = None
     expression_stdin: bool = False
@@ -47,6 +48,8 @@ class CommandOptions:
     key: str | None = None
     output: str | None = None
     full_page: bool = False
+    clip: tuple[float, float, float, float] | None = None
+    padding: float = 0.0
     fmt: str = "png"
     duration: float = 2.0
     follow: bool = False
@@ -104,6 +107,7 @@ class CommandOptions:
             url=cast(str | None, values.get("url")),
             wait=_navigation_wait(values.get("wait", "load")),
             selector=cast(str | None, values.get("selector")),
+            hidden=bool(values.get("hidden", False)),
             expression=cast(str | None, values.get("expression")),
             expression_file=cast(str | None, values.get("expression_file")),
             expression_stdin=bool(values.get("expression_stdin", False)),
@@ -114,6 +118,8 @@ class CommandOptions:
             key=cast(str | None, values.get("key")),
             output=cast(str | None, values.get("output")),
             full_page=bool(values.get("full_page", False)),
+            clip=cast(tuple[float, float, float, float] | None, values.get("clip")),
+            padding=float(values.get("padding", 0.0)),
             fmt=cast(str, values.get("fmt", "png")),
             duration=float(values.get("duration", 2.0)),
             follow=bool(values.get("follow", False)),

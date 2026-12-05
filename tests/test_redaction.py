@@ -430,3 +430,44 @@ def test_redaction_is_idempotent_for_a_complete_tree_and_report():
     #: the second pass modifies neither the tree nor the accumulated report
     assert twice == once
     assert context.report == report_once
+
+
+def test_short_secret_is_masked_as_a_whole_token_without_corrupting_paths():
+    """A weak secret (here an 8-character admin password equal to a project
+    name) is still masked everywhere it stands as a value, but no longer
+    rewrites longer identifiers or artifact paths that merely contain it."""
+    context = RedactionContext.from_secrets(["shopware"])
+    path = "/home/dev/shopware-rag-poc/.cdpx/runtime/artifacts/captures/shopware_admin.png"
+
+    #: identifiers and paths that only contain the value stay intact
+    assert redact_text(path, context=context) == path
+    assert redact_text("shopwareAdmin myshopware", context=context) == ("shopwareAdmin myshopware")
+    #: the value itself is masked wherever it is a complete token
+    for raw, expected in [
+        ("shopware", MASK),
+        ('{"password": "shopware"}', '{"password": "***"}'),
+        ("login admin:shopware failed", "login admin:*** failed"),
+        ("password=shopware&next=1", "password=***&next=1"),
+        ("typed shopware.", "typed ***."),
+        ("/srv/shopware/var", "/srv/***/var"),
+    ]:
+        assert redact_text(raw, context=context) == expected, raw
+
+
+def test_long_secret_is_still_masked_inside_any_token():
+    """Values of 16 characters or more keep substring matching: a token glued
+    to other characters (concatenation, prefixes, encodings) never leaks."""
+    secret = "s3cr3t-T0ken-4f9a2c"
+    context = RedactionContext.from_secrets([secret])
+    assert redact_text(f"x{secret}y", context=context) == "x***y"
+    assert redact_text(f"/api/{secret}_v2", context=context) == "/api/***_v2"
+
+
+def test_token_rule_still_masks_short_secrets_in_urls_and_trees():
+    context = RedactionContext.from_secrets(["hunter22"])
+    assert "hunter22" not in redact_url(
+        "https://user:hunter22@shop.test/hunter22/reset?p=hunter22", context=context
+    )
+    assert "hunter22" not in redact_url("https://shop.test/a%20hunter22/b", context=context)
+    tree = redact_tree({"note": "pwd hunter22", "path": "/tmp/hunter22-cache/x"}, context=context)
+    assert tree == {"note": "pwd ***", "path": "/tmp/hunter22-cache/x"}

@@ -1406,10 +1406,11 @@ def test_render_html_size_stays_bounded():
     # plus embedded feature/provenance/changelog content must stay marginal on
     # their own. Current growth is the explicit vitals and RGAA proof record,
     # including adversarial DOM, cleanup/title/raw-attribute, focus, exact
-    # document guards and spacing-cleanup qualification.
+    # document guards and spacing-cleanup qualification, then the documented
+    # capture, hover, wait --hidden and same-document navigation scenarios.
     assert len(mermaid) < 3_600_000
     assert len(xterm) < 320_000
-    assert shell_and_content < 820_000
+    assert shell_and_content < 860_000
     assert len(html) < 4_740_000
 
 

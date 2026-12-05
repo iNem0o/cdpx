@@ -7,6 +7,7 @@ macro language.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -22,6 +23,7 @@ from cdpx.action_model import (
     ClickAction,
     EvalAction,
     GotoAction,
+    HoverAction,
     KeyAction,
     TypeAction,
     ViewportAction,
@@ -30,7 +32,7 @@ from cdpx.artifacts import ArtifactClassification, ArtifactEntry, SecureArtifact
 from cdpx.cdp_types import CDPEvent
 from cdpx.client import CDPClient, CDPError, CDPTimeout
 from cdpx.orchestration import OrchestrationContext
-from cdpx.policy import PolicyError, assert_url_allowed, parse_exact_origin
+from cdpx.policy import PolicyError, action_authority, assert_url_allowed, parse_exact_origin
 from cdpx.primitives import (
     actions,
     capture,
@@ -42,6 +44,7 @@ from cdpx.primitives import (
     js,
     nav,
     profiler,
+    screencast,
 )
 from cdpx.runtime_config import ConfigurationError, interpolate_environment_text
 from cdpx.security import (
@@ -56,7 +59,9 @@ from cdpx.security import (
 STEP_ACTIONS = {
     "goto",
     "wait_visible",
+    "wait_hidden",
     "click",
+    "hover",
     "type",
     "frame_type",
     "key",
@@ -64,14 +69,44 @@ STEP_ACTIONS = {
     "wait_text",
     "wait_ms",
     "viewport",
+    "hide",
+    "mask",
+    "disable_animations",
+    "screencast_start",
+    "screencast_stop",
 }
+SCREENCAST_VERBS = {"screencast_start", "screencast_stop"}
 STEP_KEYS = STEP_ACTIONS | {"label", "capture"}
+#: Browser-free authority classification used by ``scenario validate``. It
+#: mirrors ``policy.action_authority`` for the materialized actions so the
+#: static plan never under-reports what ``scenario run`` will require.
+STEP_AUTHORITY = {
+    "click": "interaction",
+    "hover": "interaction",
+    "type": "interaction",
+    "frame_type": "interaction",
+    "key": "interaction",
+    "eval": "privileged",
+    "viewport": "privileged",
+    # Capture preparation rewrites the page's presentation (stylesheet rule,
+    # overlay boxes, settled animations). It runs a closed template, but it
+    # still mutates the document, so it stays behind the same boundary as
+    # eval and emulation.
+    "hide": "privileged",
+    "mask": "privileged",
+    "disable_animations": "privileged",
+}
 ASSERTIONS = {"no_console_errors", "network_errors_max", "text_contains"}
 ARTIFACTS = {"screenshot", "console", "network", "profiler", "vitals"}
 MAX_WAIT_MS = 60_000
 MAX_INTERCEPTION_HITS = 200
 PROFILER_RESOURCE_TYPES = {"document", "xhr", "fetch"}
 _HTTP_METHOD_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
+MAX_INIT_SCRIPTS = 10
+#: Upper bound of an exported eval result once serialized as compact JSON.
+MAX_EXPORTED_EVAL_BYTES = 65_536
+MAX_INIT_SCRIPT_BYTES = 1_000_000
+CONTEXT_KEYS = {"base_url", "emulation", "intercept", "clock", "init_scripts"}
 SCENARIO_SCHEMA = "cdpx.scenario/v1"
 FRAGMENT_SCHEMA = "cdpx.scenario-fragment/v1"
 VALIDATION_SCHEMA = "cdpx.scenario-validation/v1"
@@ -120,10 +155,40 @@ class StepSource:
 class ScenarioDependency:
     path: str
     sha256: str
-    kind: Literal["scenario", "fragment"]
+    kind: Literal["scenario", "fragment", "init_script"]
 
     def as_dict(self) -> dict[str, str]:
         return {"path": self.path, "sha256": self.sha256, "kind": self.kind}
+
+
+@dataclass(frozen=True)
+class InitScript:
+    """A workspace-local script run before page scripts of every document.
+
+    Only the logical path and SHA-256 ever reach outputs; the source stays in
+    memory for ``Page.addScriptToEvaluateOnNewDocument``.
+    """
+
+    path: str
+    sha256: str
+    source: str = field(repr=False)
+
+    def as_dict(self) -> dict[str, str]:
+        return {"path": self.path, "sha256": self.sha256}
+
+
+@dataclass(frozen=True)
+class ClockSpec:
+    frozen_at: str | None = None
+    epoch_ms: int | None = None
+    timezone: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            key: value
+            for key, value in (("frozen_at", self.frozen_at), ("timezone", self.timezone))
+            if value is not None
+        }
 
 
 @dataclass(frozen=True)
@@ -165,9 +230,20 @@ class ProfilerCapture:
 
 
 @dataclass(frozen=True)
+class ScreenshotCapture:
+    """Structured screenshot capture: one element, one region or the full page."""
+
+    selector: str | None = None
+    clip: tuple[float, float, float, float] | None = None
+    padding: float = 0.0
+    full_page: bool = False
+
+
+@dataclass(frozen=True)
 class CaptureSpec:
     kind: str
     profiler: ProfilerCapture | None = None
+    screenshot: ScreenshotCapture | None = None
 
 
 @dataclass
@@ -190,13 +266,20 @@ class Scenario:
     assertions: list[dict[str, Any]]
     artifacts: list[CaptureSpec]
     composition: ScenarioComposition | None = None
+    clock: ClockSpec | None = None
+    init_scripts: tuple[InitScript, ...] = ()
+
+    @property
+    def document_preparation(self) -> bool:
+        """Whether the run alters every document before its own scripts run."""
+        return self.clock is not None or bool(self.init_scripts)
 
 
 @dataclass(frozen=True)
 class ScenarioOperation:
     step: ScenarioStep
     action: BrowserAction | None = None
-    wait_kind: Literal["visible", "text", "delay"] | None = None
+    wait_kind: Literal["visible", "hidden", "text", "delay"] | None = None
     selector: str | None = None
     expected: str | None = None
     delay_ms: int = 0
@@ -204,6 +287,10 @@ class ScenarioOperation:
     frame_candidates: tuple[tuple[str, str, str], ...] = ()
     frame_mode: str = "insert_text"
     frame_key_delay_ms: int = 0
+    style_kind: str | None = None
+    style_selectors: tuple[str, ...] = ()
+    style_color: str = capture.DEFAULT_MASK_COLOR
+    screencast_options: screencast.ScreencastOptions | None = None
 
 
 @dataclass(frozen=True)
@@ -241,6 +328,10 @@ class ScenarioRun:
     #: Origin policy and reproduction conditions embedded in vitals artifacts.
     allowed_origins: tuple[str, ...] = ()
     measurement_environment: dict[str, Any] | None = None
+    clock: dict[str, Any] | None = None
+    init_scripts: list[dict[str, str]] = field(default_factory=list)
+    screencast_recorder: screencast.Screencast | None = None
+    screencast_label: str | None = None
 
     def finding(
         self,
@@ -271,6 +362,10 @@ class ScenarioRun:
         }
         if self.composition is not None:
             result["composition"] = self.composition.as_dict()
+        if self.clock is not None:
+            result["clock"] = self.clock
+        if self.init_scripts:
+            result["init_scripts"] = self.init_scripts
         if self.interception_rules:
             result["interception"] = {
                 "rules": list(self.interception_rules),
@@ -540,6 +635,7 @@ def parse(
     step_sources: list[StepSource] | None = None,
     composition: ScenarioComposition | None = None,
     environ: Mapping[str, str] | None = None,
+    init_scripts: tuple[InitScript, ...] = (),
 ) -> Scenario:
     where = f"{source}: " if source else ""
     if not isinstance(raw, dict):
@@ -550,7 +646,12 @@ def parse(
         raise ScenarioUsageError(f"{where}unexpected scenario schema: {schema}")
     name = _required_str(raw, "name", where)
     context = _required_dict(raw, "context", where)
-    _unknown(context, {"base_url", "emulation", "intercept"}, f"{where}context.")
+    _unknown(context, CONTEXT_KEYS, f"{where}context.")
+    if "init_scripts" in context and not init_scripts:
+        # Paths are resolved, confined and hashed by the scenario compiler;
+        # a raw mapping cannot smuggle script source past that boundary.
+        raise ScenarioUsageError(f"{where}context.init_scripts requires the scenario compiler")
+    clock = _parse_clock(context["clock"], where) if "clock" in context else None
     raw_base_url = _required_str(context, "base_url", f"{where}context.")
     if environ is None:
         environ = os.environ
@@ -569,6 +670,7 @@ def parse(
         raise ScenarioUsageError(f"{where}context.emulation unknown: {emulation_preset}")
     intercept_rules = _parse_intercept_rules(context.get("intercept", []), where)
     steps = _parse_steps(raw.get("steps"), where, sources=step_sources)
+    _validate_screencast_sequence(steps, where)
     assertions = _parse_assertions(raw.get("assertions", []), where)
     artifacts = _parse_artifacts(raw.get("artifacts", []), where, "artifacts")
     _validate_sensitive_captures(steps, artifacts, where)
@@ -581,7 +683,63 @@ def parse(
         assertions=assertions,
         artifacts=artifacts,
         composition=composition,
+        clock=clock,
+        init_scripts=init_scripts,
     )
+
+
+def _parse_clock(value: Any, where: str) -> ClockSpec:
+    field = f"{where}context.clock"
+    if not isinstance(value, dict) or not value:
+        raise ScenarioUsageError(f"{field} must be an object with frozen_at and/or timezone")
+    _unknown(value, {"frozen_at", "timezone"}, f"{field}.")
+    frozen_at = value.get("frozen_at")
+    epoch_ms = None
+    if "frozen_at" in value:
+        if isinstance(frozen_at, datetime):
+            # YAML turns unquoted timestamps into datetime objects.
+            moment = frozen_at
+            frozen_at = frozen_at.isoformat()
+        elif isinstance(frozen_at, str) and frozen_at:
+            try:
+                moment = datetime.fromisoformat(frozen_at)
+            except ValueError as error:
+                raise ScenarioUsageError(
+                    f"{field}.frozen_at must be an ISO 8601 date-time"
+                ) from error
+        else:
+            raise ScenarioUsageError(f"{field}.frozen_at must be an ISO 8601 date-time")
+        if moment.tzinfo is None or moment.utcoffset() is None:
+            raise ScenarioUsageError(f"{field}.frozen_at requires an explicit offset (Z or +01:00)")
+        epoch_ms = round(moment.timestamp() * 1000)
+        try:
+            emulation.frozen_clock_source(epoch_ms)
+        except ValueError as error:
+            raise ScenarioUsageError(f"{field}.frozen_at: {error}") from error
+    timezone = value.get("timezone")
+    if "timezone" in value:
+        try:
+            emulation.validate_timezone(timezone)
+        except ValueError as error:
+            raise ScenarioUsageError(f"{field}.timezone: {error}") from error
+    return ClockSpec(frozen_at=frozen_at, epoch_ms=epoch_ms, timezone=timezone)
+
+
+def eval_expression(step: ScenarioStep) -> str:
+    value = step.value
+    return value["expression"] if isinstance(value, dict) else value
+
+
+def exports_eval_result(step: ScenarioStep) -> bool:
+    """Whether an eval step explicitly opted into exporting its result."""
+    return step.verb == "eval" and isinstance(step.value, dict) and step.value.get("export") is True
+
+
+def operation_authority(operation: ScenarioOperation) -> str:
+    """Authority required by one prepared operation, as enforced at run time."""
+    if operation.action is not None:
+        return action_authority(operation.action).value
+    return STEP_AUTHORITY.get(operation.step.verb, "observation")
 
 
 def validation_result(scenario: Scenario) -> dict[str, Any]:
@@ -591,11 +749,7 @@ def validation_result(scenario: Scenario) -> dict[str, Any]:
     secret_refs: set[str] = set()
     steps = []
     for step in scenario.steps:
-        candidate = "observation"
-        if step.verb in {"click", "type", "frame_type", "key"}:
-            candidate = "interaction"
-        elif step.verb == "eval":
-            candidate = "privileged"
+        candidate = STEP_AUTHORITY.get(step.verb, "observation")
         if rank[candidate] > rank[authority]:
             authority = candidate
         if step.verb in {"type", "frame_type"} and isinstance(step.value, dict):
@@ -613,12 +767,15 @@ def validation_result(scenario: Scenario) -> dict[str, Any]:
             "label": step.label,
             "verb": step.verb,
         }
+        if exports_eval_result(step):
+            item["exports_result"] = True
         if step.source is not None:
             item["source"] = step.source.as_dict()
         steps.append(item)
     if (
         scenario.emulation
         or scenario.intercept_rules
+        or scenario.document_preparation
         or has_capture(scenario.artifacts, "profiler")
         or any(has_capture(step.capture, "profiler") for step in scenario.steps)
     ):
@@ -632,6 +789,10 @@ def validation_result(scenario: Scenario) -> dict[str, Any]:
         "step_count": len(scenario.steps),
         "steps": steps,
     }
+    if scenario.clock is not None:
+        result["clock"] = scenario.clock.as_dict()
+    if scenario.init_scripts:
+        result["init_scripts"] = [script.as_dict() for script in scenario.init_scripts]
     if scenario.composition is not None:
         result.update(
             {
@@ -688,8 +849,13 @@ def run(
         emulation.emulate(client, scenario_spec.emulation)
     run_state.allowed_origins = tuple(allowed_origins)
     run_state.measurement_environment = _vitals_measurement_environment(scenario_spec)
+    document_scripts: list[str] = []
 
     try:
+        # Document-start preparation is registered before the first step so
+        # every journey document sees the frozen clock and the declared init
+        # scripts before its own scripts; registrations are removed below.
+        _prepare_documents(client, scenario_spec, document_scripts)
         try:
             # Baseline document binding: a first-step click that navigates
             # must be detectable against the document the scenario started on.
@@ -731,6 +897,10 @@ def run(
                 step="final",
                 error_path="$.final.origin_error",
             )
+        _screencast_checkpoint(run_state, origin_allowed)
+        if run_state.screencast_recorder is not None:
+            # A screencast left running stops before the final proofs.
+            _stop_screencast(run_state)
         if origin_allowed:
             _run_assertions(client, collector, run_state, scenario_spec.assertions)
             origin_allowed = _record_current_origin(
@@ -752,8 +922,20 @@ def run(
                 timeout,
             )
     finally:
+        if run_state.screencast_recorder is not None:
+            try:
+                run_state.screencast_recorder.discard_unverified()
+                _stop_screencast(run_state)
+            except ACTION_ERRORS as error:
+                run_state.finding("artifact_failed", f"screencast proof unavailable: {error}")
         if run_state.vitals_handle:
             diagnostics.release_vitals_collector(client, run_state.vitals_handle)
+        for identifier in reversed(document_scripts):
+            emulation.remove_document_script(client, identifier)
+    if scenario_spec.clock is not None:
+        run_state.clock = scenario_spec.clock.as_dict()
+    if scenario_spec.init_scripts:
+        run_state.init_scripts = [script.as_dict() for script in scenario_spec.init_scripts]
     result = redact_tree(run_state.as_dict(), context=redaction)
     writer.write_json(
         "scenario-result.json",
@@ -762,6 +944,22 @@ def run(
         upload_allowed=False,
     )
     return result
+
+
+def _prepare_documents(
+    client: CDPClient,
+    scenario: Scenario,
+    registered: list[str],
+) -> None:
+    clock = scenario.clock
+    if clock is not None and clock.timezone is not None:
+        emulation.set_timezone(client, clock.timezone)
+    if clock is not None and clock.epoch_ms is not None:
+        registered.append(
+            emulation.add_document_script(client, emulation.frozen_clock_source(clock.epoch_ms))
+        )
+    for script in scenario.init_scripts:
+        registered.append(emulation.add_document_script(client, script.source))
 
 
 def _execute_scenario_operation(
@@ -789,18 +987,23 @@ def _execute_scenario_operation(
     previous_document_url = run_state.last_document_url
     try:
         _assert_origin(client, scenario, step, allowed_origins)
+        if run_state.screencast_recorder is not None and run_state.screencast_recorder.active:
+            run_state.screencast_recorder.mark_verified()
         if step.verb == "goto":
             # The requested URL is recorded even when the navigation fails:
             # the binding distinguishes what was asked from what is displayed.
             run_state.last_requested_url = _absolute_url(scenario.base_url, step.value)
-        result = _run_operation(
-            client,
-            operation,
-            timeout,
-            settle,
-            allowed_origins,
-            scenario.intercept_rules,
-        )
+        if step.verb in SCREENCAST_VERBS:
+            result = _screencast_operation(client, operation, run_state)
+        else:
+            result = _run_operation(
+                client,
+                operation,
+                timeout,
+                settle,
+                allowed_origins,
+                scenario.intercept_rules,
+            )
         if scenario.intercept_rules and step.verb in {"goto", "click"}:
             _record_interception(run_state, step, result)
         record["result"] = _persistable_step_result(step, result, redaction)
@@ -830,6 +1033,7 @@ def _execute_scenario_operation(
         verb=step.verb,
         previous_document_url=previous_document_url,
     )
+    _screencast_checkpoint(run_state, origin_allowed)
     if origin_allowed:
         _capture_many(
             client,
@@ -841,6 +1045,57 @@ def _execute_scenario_operation(
             timeout,
         )
     return bool(record["ok"]), origin_allowed
+
+
+def _screencast_operation(
+    client: CDPClient,
+    operation: ScenarioOperation,
+    run_state: ScenarioRun,
+) -> dict[str, Any]:
+    step = operation.step
+    if step.verb == "screencast_start":
+        options = operation.screencast_options
+        assert options is not None
+        directory = f"{step.index:03d}-{slugify(step.label)}-screencast"
+        recorder = screencast.Screencast(client, run_state.writer, directory, options=options)
+        recorder.start()
+        run_state.screencast_recorder = recorder
+        run_state.screencast_label = step.label
+        return {"started": True, "directory": directory, **options.as_dict()}
+    return _stop_screencast(run_state)
+
+
+def _stop_screencast(run_state: ScenarioRun) -> dict[str, Any]:
+    recorder = run_state.screencast_recorder
+    if recorder is None:
+        raise ScenarioUsageError("screencast_stop without an active screencast")
+    run_state.screencast_recorder = None
+    entry = recorder.stop()
+    record = _artifact(
+        "screencast",
+        run_state.screencast_label or "screencast",
+        entry,
+        run_state.evidence_dir,
+    )
+    summary = {
+        "frame_count": len(recorder.frames),
+        "dropped_frames": recorder.dropped_frames,
+        "discarded_frames": recorder.discarded_frames,
+        "frames_dir": str(run_state.evidence_dir / recorder.directory),
+    }
+    run_state.artifacts.append({**record, **summary})
+    return {"stopped": True, **summary}
+
+
+def _screencast_checkpoint(run_state: ScenarioRun, origin_allowed: bool) -> None:
+    """Keep only frames whose document passed the origin policy."""
+    recorder = run_state.screencast_recorder
+    if recorder is None or not recorder.active:
+        return
+    if origin_allowed:
+        recorder.mark_verified()
+    else:
+        recorder.discard_unverified()
 
 
 def _record_current_origin(
@@ -996,8 +1251,15 @@ def _parse_capture_item(value: Any, field: str) -> CaptureSpec:
             raise ScenarioUsageError(f"{field}: unknown artifact: {value}")
         return CaptureSpec(value)
     if not isinstance(value, dict):
-        raise ScenarioUsageError(f"{field} must be an artifact name or profiler object")
-    _unknown(value, {"profiler"}, f"{field}.")
+        raise ScenarioUsageError(
+            f"{field} must be an artifact name, a profiler object or a screenshot object"
+        )
+    _unknown(value, {"profiler", "screenshot"}, f"{field}.")
+    if set(value) == {"screenshot"}:
+        return CaptureSpec(
+            "screenshot",
+            screenshot=_parse_screenshot_capture(value["screenshot"], f"{field}.screenshot"),
+        )
     if set(value) != {"profiler"}:
         raise ScenarioUsageError(f"{field} must declare exactly one profiler capture")
     options = value["profiler"]
@@ -1015,6 +1277,42 @@ def _parse_capture_item(value: Any, field: str) -> CaptureSpec:
         else None
     )
     return CaptureSpec("profiler", ProfilerCapture(panels=panels, request=request))
+
+
+def _parse_screenshot_capture(value: Any, field: str) -> ScreenshotCapture:
+    if not isinstance(value, dict):
+        raise ScenarioUsageError(f"{field} must be an object")
+    _unknown(value, {"selector", "clip", "padding", "full_page"}, f"{field}.")
+    selector = value.get("selector")
+    if "selector" in value and (not isinstance(selector, str) or not selector):
+        raise ScenarioUsageError(f"{field}.selector must be a non-empty string")
+    full_page = value.get("full_page", False)
+    if not isinstance(full_page, bool):
+        raise ScenarioUsageError(f"{field}.full_page must be boolean")
+    clip: tuple[float, float, float, float] | None = None
+    if "clip" in value:
+        raw_clip = value["clip"]
+        if not isinstance(raw_clip, dict):
+            raise ScenarioUsageError(f"{field}.clip must be an object {{x, y, width, height}}")
+        _unknown(raw_clip, {"x", "y", "width", "height"}, f"{field}.clip.")
+        if set(raw_clip) != {"x", "y", "width", "height"}:
+            raise ScenarioUsageError(f"{field}.clip requires x, y, width and height")
+        try:
+            clip = capture.validate_clip(
+                raw_clip["x"], raw_clip["y"], raw_clip["width"], raw_clip["height"]
+            )
+        except ValueError as error:
+            raise ScenarioUsageError(f"{field}.clip: {error}") from error
+    if sum((selector is not None, clip is not None, full_page)) > 1:
+        raise ScenarioUsageError(f"{field}: selector, clip and full_page are mutually exclusive")
+    padding = value.get("padding", 0)
+    try:
+        padding = capture.validate_padding(padding)
+    except ValueError as error:
+        raise ScenarioUsageError(f"{field}.padding: {error}") from error
+    if padding and selector is None:
+        raise ScenarioUsageError(f"{field}.padding requires selector")
+    return ScreenshotCapture(selector=selector, clip=clip, padding=padding, full_page=full_page)
 
 
 def _parse_profiler_panels(value: Any, field: str) -> tuple[str, ...]:
@@ -1073,7 +1371,14 @@ def has_capture(captures: Iterable[CaptureSpec], kind: str) -> bool:
 
 
 def _validate_step_value(verb: str, value: Any, prefix: str) -> None:
-    if verb in {"goto", "wait_visible", "click", "key", "eval"}:
+    if verb == "eval" and isinstance(value, dict):
+        _unknown(value, {"expression", "export"}, f"{prefix}{verb}.")
+        expression = value.get("expression")
+        if not isinstance(expression, str) or not expression:
+            raise ScenarioUsageError(f"{prefix}{verb}.expression must be a non-empty string")
+        if "export" in value and not isinstance(value["export"], bool):
+            raise ScenarioUsageError(f"{prefix}{verb}.export must be boolean")
+    elif verb in {"goto", "wait_visible", "wait_hidden", "click", "hover", "key", "eval"}:
         if not isinstance(value, str) or not value:
             raise ScenarioUsageError(f"{prefix}{verb} must be a non-empty string")
     elif verb == "wait_text":
@@ -1083,6 +1388,21 @@ def _validate_step_value(verb: str, value: Any, prefix: str) -> None:
             raise ScenarioUsageError(
                 f"{prefix}{verb} must be an integer between 0 and {MAX_WAIT_MS}"
             )
+    elif verb == "hide":
+        try:
+            capture.validate_style_selectors(value)
+        except ValueError as error:
+            raise ScenarioUsageError(f"{prefix}{verb}: {error}") from error
+    elif verb == "mask":
+        _mask_spec(value, f"{prefix}{verb}")
+    elif verb == "disable_animations":
+        if value is not True:
+            raise ScenarioUsageError(f"{prefix}{verb} must be true")
+    elif verb == "screencast_start":
+        _screencast_options(value, f"{prefix}{verb}")
+    elif verb == "screencast_stop":
+        if value is not True:
+            raise ScenarioUsageError(f"{prefix}{verb} must be true")
     elif verb == "viewport":
         if value not in emulation.VIEWPORT_PROFILES:
             raise ScenarioUsageError(
@@ -1191,6 +1511,57 @@ def _validate_step_value(verb: str, value: Any, prefix: str) -> None:
             raise ScenarioUsageError(f"{prefix}{verb} requires an object with secret_ref")
 
 
+_SCREENCAST_FIELDS = {
+    "format",
+    "quality",
+    "max_width",
+    "max_height",
+    "every_nth_frame",
+    "max_frames",
+}
+
+
+def _screencast_options(value: Any, field: str) -> screencast.ScreencastOptions:
+    if value is True:
+        return screencast.ScreencastOptions()
+    if not isinstance(value, dict):
+        raise ScenarioUsageError(f"{field} must be true or an options object")
+    _unknown(value, _SCREENCAST_FIELDS, f"{field}.")
+    try:
+        return screencast.ScreencastOptions(**value)
+    except ValueError as error:
+        raise ScenarioUsageError(f"{field}: {error}") from error
+
+
+def _validate_screencast_sequence(steps: list[ScenarioStep], where: str) -> None:
+    active: ScenarioStep | None = None
+    for step in steps:
+        prefix = _step_prefix(where, step.index, step.source)
+        if step.verb == "screencast_start":
+            if active is not None:
+                raise ScenarioUsageError(
+                    f"{prefix}screencast_start: a screencast started at {active.label} is active"
+                )
+            active = step
+        elif step.verb == "screencast_stop":
+            if active is None:
+                raise ScenarioUsageError(f"{prefix}screencast_stop without an active screencast")
+            active = None
+
+
+def _mask_spec(value: Any, field: str) -> tuple[tuple[str, ...], str]:
+    selectors: Any = value
+    color = capture.DEFAULT_MASK_COLOR
+    if isinstance(value, dict):
+        _unknown(value, {"selectors", "color"}, f"{field}.")
+        selectors = value.get("selectors")
+        color = value.get("color", color)
+    try:
+        return capture.validate_style_selectors(selectors), capture.validate_mask_color(color)
+    except ValueError as error:
+        raise ScenarioUsageError(f"{field}: {error}") from error
+
+
 def _validate_exact_frame_origin(value: str, field: str) -> None:
     try:
         parse_exact_origin(value)
@@ -1210,6 +1581,10 @@ def prepare(scenario: Scenario, context: OrchestrationContext) -> PreparedScenar
             )
         elif step.verb == "wait_visible":
             operation = ScenarioOperation(step, wait_kind="visible", selector=step.value)
+        elif step.verb == "wait_hidden":
+            operation = ScenarioOperation(step, wait_kind="hidden", selector=step.value)
+        elif step.verb == "hover":
+            operation = ScenarioOperation(step, action=HoverAction(step.value))
         elif step.verb == "wait_text":
             selector, expected = step.value
             operation = ScenarioOperation(
@@ -1227,7 +1602,26 @@ def prepare(scenario: Scenario, context: OrchestrationContext) -> PreparedScenar
         elif step.verb == "viewport":
             operation = ScenarioOperation(step, action=ViewportAction(step.value))
         elif step.verb == "eval":
-            operation = ScenarioOperation(step, action=EvalAction(step.value))
+            operation = ScenarioOperation(step, action=EvalAction(eval_expression(step)))
+        elif step.verb == "hide":
+            operation = ScenarioOperation(
+                step,
+                style_kind="hide",
+                style_selectors=capture.validate_style_selectors(step.value),
+            )
+        elif step.verb == "mask":
+            selectors, color = _mask_spec(step.value, step.label)
+            operation = ScenarioOperation(
+                step, style_kind="mask", style_selectors=selectors, style_color=color
+            )
+        elif step.verb == "disable_animations":
+            operation = ScenarioOperation(step, style_kind="disable_animations")
+        elif step.verb == "screencast_start":
+            operation = ScenarioOperation(
+                step, screencast_options=_screencast_options(step.value, step.label)
+            )
+        elif step.verb == "screencast_stop":
+            operation = ScenarioOperation(step)
         elif step.verb == "type":
             operation = ScenarioOperation(
                 step,
@@ -1341,8 +1735,17 @@ def _run_operation(
                 allowed_origins,
             ),
         )
+    if operation.style_kind is not None:
+        return capture.apply_capture_style(
+            client,
+            operation.style_kind,
+            operation.style_selectors,
+            color=operation.style_color,
+        )
     if operation.wait_kind == "visible" and operation.selector is not None:
         return nav.wait_for_visible(client, operation.selector, timeout=timeout)
+    if operation.wait_kind == "hidden" and operation.selector is not None:
+        return nav.wait_for_hidden(client, operation.selector, timeout=timeout)
     if (
         operation.wait_kind == "text"
         and operation.selector is not None
@@ -1355,7 +1758,9 @@ def _run_operation(
             raise CDPTimeout(
                 f"scenario wait_ms {operation.delay_ms} exceeds step timeout {timeout}s"
             )
-        time.sleep(seconds)
+        # Reading the socket while waiting keeps acknowledging screencast
+        # frames and buffers late events for the passive collectors.
+        client.settle(seconds)
         return {"waited_ms": operation.delay_ms}
     raise ScenarioUsageError(f"operation not materialized: {operation.step.label}")
 
@@ -1409,8 +1814,21 @@ def _validate_sensitive_captures(
     steps: list[ScenarioStep], artifacts: list[CaptureSpec], where: str
 ) -> None:
     sensitive = False
+    recording = False
     for step in steps:
+        if step.verb == "screencast_start":
+            if sensitive:
+                raise ScenarioUsageError(
+                    f"{where}steps[{step.index}]: screencast forbidden after frame_type"
+                )
+            recording = True
+        elif step.verb == "screencast_stop":
+            recording = False
         if step.verb == "frame_type":
+            if recording:
+                raise ScenarioUsageError(
+                    f"{where}steps[{step.index}]: frame_type forbidden while a screencast is active"
+                )
             sensitive = True
         if sensitive and has_capture(step.capture, "screenshot"):
             raise ScenarioUsageError(
@@ -1435,8 +1853,36 @@ def _persistable_step_result(
             safe = {key: value for key, value in safe.items() if key != "hits"}
             safe["hits_omitted"] = True
         return safe if isinstance(safe, dict) else {"redacted": True}
+    if exports_eval_result(step):
+        return _exported_eval_result(step, result, context)
     context.mark(f"$.steps[{step.index}].result.value")
     return {"value": MASK, "value_masked": True}
+
+
+def _exported_eval_result(
+    step: ScenarioStep,
+    result: dict[str, Any],
+    context: RedactionContext,
+) -> dict[str, Any]:
+    """Expose an opted-in eval value after redaction and a size bound.
+
+    The value is page-derived and stays untrusted data: registered secrets,
+    URLs and sensitive keys are still redacted, and an oversized value is
+    replaced by its size rather than truncated mid-structure.
+    """
+    path = f"$.steps[{step.index}].result.value"
+    safe = redact_tree(result.get("value"), context=context, path=path)
+    encoded = json.dumps(safe, ensure_ascii=False, separators=(",", ":"), default=str)
+    size = len(encoded.encode("utf-8"))
+    if size > MAX_EXPORTED_EVAL_BYTES:
+        context.mark(path)
+        return {
+            "value": None,
+            "value_exported": True,
+            "value_truncated": True,
+            "value_bytes": size,
+        }
+    return {"value": safe, "value_exported": True}
 
 
 def _wait_text(client: CDPClient, selector: str, expected: str, timeout: float) -> dict[str, Any]:
@@ -1490,9 +1936,20 @@ def _capture_many(
     index: int | None,
     timeout: float,
 ) -> None:
+    seen: dict[str, int] = {}
     for artifact in artifacts:
+        seen[artifact.kind] = seen.get(artifact.kind, 0) + 1
         try:
-            _capture_one(client, collector, run_state, artifact, label, index, timeout)
+            _capture_one(
+                client,
+                collector,
+                run_state,
+                artifact,
+                label,
+                index,
+                timeout,
+                ordinal=seen[artifact.kind],
+            )
         except ACTION_ERRORS as e:
             run_state.finding(
                 "artifact_failed",
@@ -1509,17 +1966,35 @@ def _capture_one(
     label: str,
     index: int | None,
     timeout: float,
+    *,
+    ordinal: int = 1,
 ) -> None:
     kind = artifact.kind
     stem = f"final-{kind}" if index is None else f"{index:03d}-{slugify(label)}-{kind}"
+    if ordinal > 1:
+        # Several captures of one kind at a checkpoint (e.g. two element
+        # crops): the first keeps the historical name, the next are numbered.
+        stem = f"{stem}-{ordinal}"
     if kind == "screenshot":
-        result = capture.screenshot(client, str(run_state.evidence_dir / f"{stem}.png"))
+        options = artifact.screenshot or ScreenshotCapture()
+        result = capture.screenshot(
+            client,
+            str(run_state.evidence_dir / f"{stem}.png"),
+            full_page=options.full_page,
+            selector=options.selector,
+            clip=options.clip,
+            padding=options.padding,
+        )
         entry = run_state.writer.register_file(
             result["path"],
             classification=ArtifactClassification.OPAQUE_RESTRICTED,
             upload_allowed=False,
         )
-        run_state.artifacts.append(_artifact("screenshot", label, entry, run_state.evidence_dir))
+        record = _artifact("screenshot", label, entry, run_state.evidence_dir)
+        for key in ("full_page", "clip", "selector", "padding"):
+            if key in result and (key != "full_page" or result[key]):
+                record[key] = result[key]
+        run_state.artifacts.append(record)
         return
     if kind == "console":
         entry = run_state.writer.write_json(f"{stem}.json", collector.console())

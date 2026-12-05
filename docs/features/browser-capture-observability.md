@@ -4,8 +4,8 @@ title = "Browser capture and observability"
 status = "validated"
 summary = "Capture screenshots/PDFs and observe the console, network, and renderer metrics."
 entrypoints = ["cdpx screenshot", "cdpx pdf", "cdpx console", "cdpx network", "cdpx metrics"]
-path_globs = ["src/cdpx/primitives/capture.py", "src/cdpx/primitives/net.py", "src/cdpx/primitives/audit.py", "tests/fixtures/console.html", "tests/fixtures/network.html", "tests/fixtures/long.html"]
-test_globs = ["tests/test_cli.py::test_screenshot", "tests/test_cli.py::test_screenshot*", "tests/test_cli.py::test_pdf*", "tests/test_cli.py::test_console*", "tests/test_primitives.py::test_screenshot*", "tests/test_primitives.py::test_pdf*", "tests/test_primitives.py::test_console*", "tests/test_primitives.py::test_network*", "tests/test_primitives.py::test_metrics", "tests/e2e/test_e2e_chrome.py::test_console*", "tests/e2e/test_e2e_chrome.py::test_network*", "tests/e2e/test_e2e_chrome.py::test_screenshot*", "tests/e2e/test_e2e_chrome.py::test_full_page*", "tests/e2e/test_e2e_chrome.py::test_metrics_real", "tests/e2e/test_e2e_chrome.py::test_pdf_real", "tests/e2e/test_e2e_chrome.py::test_cli_jpeg_and_pdf*", "tests/e2e/test_e2e_chrome.py::test_cli_console_follow*"]
+path_globs = ["src/cdpx/primitives/capture.py", "src/cdpx/primitives/screencast.py", "src/cdpx/primitives/net.py", "src/cdpx/primitives/audit.py", "tests/fixtures/console.html", "tests/fixtures/network.html", "tests/fixtures/long.html", "tests/fixtures/capture.html"]
+test_globs = ["tests/test_cli.py::test_screenshot", "tests/test_cli.py::test_screenshot*", "tests/test_cli.py::test_pdf*", "tests/test_cli.py::test_console*", "tests/test_primitives.py::test_screenshot*", "tests/test_primitives.py::test_parse_clip*", "tests/test_primitives.py::test_pdf*", "tests/test_primitives.py::test_console*", "tests/test_primitives.py::test_network*", "tests/test_primitives.py::test_metrics", "tests/e2e/test_e2e_chrome.py::test_console*", "tests/e2e/test_e2e_chrome.py::test_network*", "tests/e2e/test_e2e_chrome.py::test_screenshot*", "tests/e2e/test_e2e_chrome.py::test_full_page*", "tests/e2e/test_e2e_chrome.py::test_capture_preparation*", "tests/e2e/test_e2e_chrome.py::test_screencast*", "tests/e2e/test_e2e_chrome.py::test_metrics_real", "tests/e2e/test_e2e_chrome.py::test_pdf_real", "tests/e2e/test_e2e_chrome.py::test_cli_jpeg_and_pdf*", "tests/e2e/test_e2e_chrome.py::test_cli_console_follow*"]
 docs = ["docs/PRIMITIVES.md", "docs/VALIDATION.md"]
 expected_proofs = ["junit", "screenshot"]
 
@@ -30,8 +30,36 @@ when = "cdpx captures a normal, full-page, or printable output of that page."
 then = "The report exposes the generated artifact next to the scenario and the test result."
 target = "chrome"
 proof_level = "runtime"
-tests = ["tests/test_cli.py::test_screenshot", "tests/test_cli.py::test_screenshot*", "tests/test_cli.py::test_pdf*", "tests/test_primitives.py::test_screenshot*", "tests/test_primitives.py::test_pdf*", "tests/e2e/test_e2e_chrome.py::test_screenshot*", "tests/e2e/test_e2e_chrome.py::test_full_page*", "tests/e2e/test_e2e_chrome.py::test_pdf_real"]
+tests = ["tests/test_cli.py::test_screenshot", "tests/test_cli.py::test_screenshot*", "tests/test_cli.py::test_pdf*", "tests/test_primitives.py::test_screenshot*", "tests/test_primitives.py::test_parse_clip*", "tests/test_primitives.py::test_pdf*", "tests/e2e/test_e2e_chrome.py::test_screenshot*", "tests/e2e/test_e2e_chrome.py::test_full_page*", "tests/e2e/test_e2e_chrome.py::test_pdf_real"]
 expected_proofs = ["junit", "screenshot"]
+
+[[scenarios]]
+id = "prepare-deterministic-capture"
+journey = "capture-page"
+title = "Prepare a deterministic capture (hide, mask, settle animations)"
+ui_text = "Volatile regions are hidden or masked and animations are settled before the screenshot, without hand-written eval."
+report_text = "This scenario proves in real Chrome that the hide, mask and disable_animations capture preparations behind the scenario steps of the same name keep the layout, paint an opaque box exactly over the element and leave no running animation."
+given = "The capture fixture page shows a volatile banner, an element to mask and running CSS animations in Chrome."
+when = "cdpx applies hide, mask and disable_animations, then captures a region screenshot."
+then = "Hidden matches (including later ones) are invisible but keep their box, the mask covers the element box exactly, no animation is running, and the prepared capture is attached as proof."
+target = "chrome"
+proof_level = "runtime"
+tests = ["tests/e2e/test_e2e_chrome.py::test_capture_preparation*"]
+expected_proofs = ["junit", "screenshot"]
+
+[[scenarios]]
+id = "record-screencast-frames"
+journey = "capture-page"
+title = "Record an acknowledged screencast frame sequence"
+ui_text = "A scenario can keep a bounded sequence of real JPEG frames that shows motion, with a manifest of their timestamps."
+report_text = "This scenario proves in real Chrome that cdpx acknowledges every screencast frame while it reads the socket, so the browser keeps pushing frames, and that stopping ends the stream."
+given = "An animated page is loaded in Chrome and a private artifact writer is ready."
+when = "cdpx starts a screencast, lets the page animate, then stops the recorder."
+then = "The manifest lists at least three valid JPEG frames with increasing timestamps, and no frame is written after the stop."
+target = "chrome"
+proof_level = "runtime"
+tests = ["tests/e2e/test_e2e_chrome.py::test_screencast*"]
+expected_proofs = ["junit"]
 
 [[scenarios]]
 id = "collect-observability-protocol-contract"
@@ -76,7 +104,8 @@ Global options and exit codes: see the CLI Contract section of the README.
 ### `cdpx screenshot`
 
 ```
-usage: cdpx screenshot [-o OUTPUT] [--full-page] [--format {png,jpeg}]
+usage: cdpx screenshot [-o OUTPUT] [--full-page | --selector SELECTOR | --clip X,Y,W,H]
+                       [--padding PX] [--format {png,jpeg}]
 ```
 
 Captures an image of the current page and writes it to disk. This is the
@@ -91,18 +120,39 @@ Command-specific options:
 - `--full-page`: captures beyond the viewport
   (`captureBeyondViewport`), to get the entire page and not just the
   visible area.
+- `--selector`: crops the capture to the box of the first element matching
+  this CSS selector, in document coordinates. The element may be below the
+  fold; the page is neither scrolled nor modified.
+- `--clip X,Y,W,H`: crops the capture to a region in CSS pixels and document
+  coordinates (`x`, `y` non-negative, width and height in `(0, 16384]`).
+- `--padding PX`: extra CSS pixels around `--selector` (0 to 512), clamped
+  at the document origin.
 - `--format`: encoding format, `png` or `jpeg` (default: `png`).
+
+`--full-page`, `--selector` and `--clip` are mutually exclusive. A region
+already visible is captured without `captureBeyondViewport`, so the page is
+not relaid out; only a region outside the viewport requests the larger
+capture surface.
 
 ```bash
 cdpx screenshot -o evidence/home.png
 cdpx screenshot --full-page -o evidence/full-page.png
 cdpx screenshot --format jpeg -o evidence/home.jpg
+cdpx screenshot --selector "#rule-builder" --padding 8 -o evidence/rule-builder.png
+cdpx screenshot --clip 0,64,1280,720 -o evidence/main-area.png
 ```
 
 JSON output (path written, size in bytes, format, and mode used):
 
 ```json
 {"path": "/runtime/session/artifacts/captures/home.jpg", "bytes": 48231, "format": "jpeg", "full_page": false, "classification": "opaque-restricted", "upload_allowed": false, "retention": "session", "_cdpx": {"content_trust": "untrusted"}}
+```
+
+An element or region capture adds `clip` (the captured region, rounded to
+two decimals) and, for `--selector`, `selector` and `padding`:
+
+```json
+{"path": "/runtime/session/artifacts/captures/rule-builder.png", "bytes": 18211, "format": "png", "full_page": false, "clip": {"x": 32.0, "y": 112.0, "width": 976.0, "height": 416.0}, "selector": "#rule-builder", "padding": 8.0, "classification": "opaque-restricted", "upload_allowed": false, "retention": "session", "_cdpx": {"content_trust": "untrusted"}}
 ```
 
 The output adds `classification:"opaque-restricted"`,
@@ -117,6 +167,9 @@ Gotchas:
   avoid confusion.
 - `--full-page` on a very long page produces a large file; the command
   has a 30s CDP timeout on the capture side.
+- A missing element or an element with an empty box exits with code 1
+  before any capture; invalid or conflicting region options exit with
+  code 2 before any CDP command.
 - An image is opaque content: it can display a name, token, or business
   data that text redaction cannot see. Managed proofs classify it as
   `opaque-restricted` and never copy it automatically into the shareable
@@ -288,6 +341,10 @@ Gotchas:
 ## User journeys
 
 - Capture a normal or full-page screenshot, in PNG or JPEG.
+- Crop a screenshot to one element box (`--selector`, `--padding`) or to a
+  document region (`--clip X,Y,W,H`).
+- Prepare a deterministic scenario capture (`hide`, `mask`,
+  `disable_animations`) and keep a bounded screencast of the motion.
 - Print the page to PDF for archiving or as a deliverable.
 - Collect console errors around an action, in a bounded window or a
   continuous stream.
@@ -301,7 +358,9 @@ The mock tests verify the shape of the emitted CDP protocol, the
 redaction, and the shape of the JSON outputs (`tests/test_primitives.py`,
 `tests/test_cli.py`); the real-Chrome e2e tests attach PNG artifacts to
 the proof catalog and validate full-page screenshot, PDF, console,
-network, and metrics (`tests/e2e/test_e2e_chrome.py`).
+network, and metrics (`tests/e2e/test_e2e_chrome.py`). Element and region
+crops, capture preparation and screencast frames are proven in real Chrome
+against the `capture.html` fixture.
 
 ## Proofs
 

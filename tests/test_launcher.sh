@@ -4,6 +4,8 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd -P)
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/cdpx-launcher-test.XXXXXX")
 trap 'rm -rf "$temporary"' EXIT HUP INT TERM
+# The workspace override below is opt-in; never inherit one from the caller.
+unset CDPX_WORKSPACE
 
 mkdir -p "$temporary/bin"
 cat > "$temporary/bin/docker" <<'EOF'
@@ -102,4 +104,65 @@ exec_log="$temporary/compile-args-exec"
 )
 grep -x 'exec' "$exec_log" >/dev/null
 grep -A1 -x -e '--env' "$exec_log" | grep -x 'CDPX_TEST_NET=stacknet' >/dev/null
-! grep 'CDPX_TEST_UNSET' "$exec_log" >/dev/null
+grep 'CDPX_TEST_UNSET' "$exec_log" >/dev/null && exit 1
+
+# Without an override the workspace is still discovered (Git root, else the
+# current directory) and handed to the compiler as --root.
+canonical_workspace=$(CDPATH='' cd -- "$temporary/workspace" && pwd -P)
+grep -A1 -x -e '--root' "$compile_log" | grep -x "$canonical_workspace" >/dev/null
+
+# --workspace DIR (or CDPX_WORKSPACE) selects an explicit, canonicalized
+# workspace that must contain the current directory.
+mkdir -p "$temporary/workspace/spike/deep" "$temporary/elsewhere"
+canonical_spike=$(CDPATH='' cd -- "$temporary/workspace/spike" && pwd -P)
+flag_log="$temporary/compile-args-flag"
+(
+    cd "$temporary/workspace/spike/deep"
+    PATH="$temporary/bin:$PATH" \
+    CDPX_IMAGE_REF=example.invalid/cdpx@sha256:test \
+    CDPX_TEST_LOG="$flag_log" \
+    "$root/cdpx" --workspace .. runtime plan >/dev/null
+)
+grep -A1 -x -e '--root' "$flag_log" | grep -x "$canonical_spike" >/dev/null
+test -d "$canonical_spike/.cdpx/runtime"
+
+env_log="$temporary/compile-args-env"
+(
+    cd "$temporary/workspace/spike"
+    PATH="$temporary/bin:$PATH" \
+    CDPX_IMAGE_REF=example.invalid/cdpx@sha256:test \
+    CDPX_TEST_LOG="$env_log" \
+    CDPX_WORKSPACE="$temporary/workspace/spike" \
+    "$root/cdpx" runtime plan >/dev/null
+)
+grep -A1 -x -e '--root' "$env_log" | grep -x "$canonical_spike" >/dev/null
+
+# The flag wins over the environment variable.
+precedence_log="$temporary/compile-args-precedence"
+(
+    cd "$temporary/workspace/spike"
+    PATH="$temporary/bin:$PATH" \
+    CDPX_IMAGE_REF=example.invalid/cdpx@sha256:test \
+    CDPX_TEST_LOG="$precedence_log" \
+    CDPX_WORKSPACE="$temporary/workspace/spike" \
+    "$root/cdpx" --workspace="$temporary/workspace" runtime plan >/dev/null
+)
+grep -A1 -x -e '--root' "$precedence_log" | grep -x "$canonical_workspace" >/dev/null
+
+# Invalid overrides are usage errors (exit 2) before any compile.
+expect_usage_error() {
+    status=0
+    (
+        cd "$1"
+        shift
+        PATH="$temporary/bin:$PATH" CDPX_IMAGE_REF=example.invalid/cdpx@sha256:test \
+            "$@" >/dev/null 2>&1
+    ) || status=$?
+    test "$status" -eq 2
+}
+expect_usage_error "$temporary/elsewhere" "$root/cdpx" --workspace "$temporary/workspace" runtime plan
+expect_usage_error "$temporary/workspace" "$root/cdpx" --workspace "$temporary/missing" runtime plan
+expect_usage_error "$temporary/workspace" "$root/cdpx" --workspace
+expect_usage_error "$temporary/workspace" "$root/cdpx" --workspace= runtime plan
+expect_usage_error "$temporary/workspace" env CDPX_WORKSPACE="$temporary/elsewhere" "$root/cdpx" runtime plan
+test ! -e "$temporary/elsewhere/.cdpx"
