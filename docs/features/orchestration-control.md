@@ -449,7 +449,7 @@ Supported executable schema (`cdpx.scenario/v1`):
   Fetch after each action, and aggregate bounded hits plus matched/effective
   counts in the result.
 - Steps: `goto`, `wait_visible`, `click`, `type`, `frame_type`, `key`, `eval`,
-  `wait_text`, `wait_ms`, `viewport`. `wait_ms` is a 0..60000 integer and must fit the
+  `wait_text`, `wait_ms`, `viewport`, `hide`, `mask`, `disable_animations`. `wait_ms` is a 0..60000 integer and must fit the
   per-step scenario `--timeout`. `wait_visible` requires an element that is attached,
   rendered, visible and has a non-zero box; its deadline is the bounded
   scenario `--timeout`. `viewport` is `desktop` or `mobile` and applies that
@@ -482,6 +482,21 @@ Supported executable schema (`cdpx.scenario/v1`):
   complete frame lookup, focus, origin guards, key sequence and pacing consume
   the scenario `--timeout`; expiration stops before the next browser effect.
   Clearing is deliberately unsupported.
+- Capture preparation, for deterministic screenshots: `hide` takes one CSS
+  selector or a list of at most 50 and adds a `visibility: hidden !important`
+  rule, so current **and later** matches (toasts, banners) disappear without
+  moving the layout. `mask` takes the same selectors, or
+  `{selectors, color}` with a `#RGB`/`#RRGGBB` colour (default `#FF00FF`),
+  and paints an opaque box over each current match at its measured position
+  (re-run it after the layout changes). `disable_animations: true` settles
+  running Web Animations (finite ones jump to their end state, infinite ones
+  are cancelled) and zeroes CSS animation/transition timings and the caret.
+  Effects last until the document is replaced: repeat them after a `goto`.
+  Selectors and colour travel as JSON data into a closed template; rules
+  are inserted one by one through `CSSStyleSheet.insertRule`, and `{`, `}`,
+  `<` and `/*` are refused in selectors. An invalid selector fails the step.
+  Because they rewrite the page presentation, these steps require
+  `privileged`, like `eval` and emulation.
 - `capture` on a step: a list among `screenshot`, `console`, `network`,
   `profiler`, `vitals`. A vitals capture reads a collector that was
   registered before the first navigation (every journey document is
@@ -549,9 +564,12 @@ artifacts:
   - vitals
 ```
 
-Documentation crops at one checkpoint:
+Documentation crops at one checkpoint, after removing volatile UI:
 
 ```yaml
+  - hide: [".sw-notification-center", ".sw-admin-menu__user-name"]
+  - mask: {selectors: [".sw-avatar"], color: "#E0E0E0"}
+  - disable_animations: true
   - label: rule_builder
     wait_visible: ".sw-condition-tree"
     capture:

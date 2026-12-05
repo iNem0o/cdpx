@@ -3744,6 +3744,42 @@ def test_screenshot_element_and_region_crops_real(page, tmp_path, evidence_case)
         evidence_case.attach_screenshot(card, "element-screenshot")
 
 
+def test_capture_preparation_hides_masks_and_settles_real(page, tmp_path, evidence_case):
+    """In real Chrome, hide keeps the layout but makes matches invisible
+    (including elements added later), mask paints an opaque box exactly over
+    the element, and disable_animations leaves no running animation."""
+    c, base = page
+    nav.navigate(c, f"{base}/capture.html")
+    assert js.evaluate(c, "document.getAnimations().length") >= 1
+    hidden = capture.apply_capture_style(c, "hide", (".toast",))
+    assert hidden == {"kind": "hide", "matched": 1, "selectors": 1}
+    late_visibility = js.evaluate(
+        c,
+        "(() => { const t = document.createElement('div'); t.className = 'toast';"
+        " document.body.appendChild(t); return getComputedStyle(t).visibility; })()",
+    )
+    assert late_visibility == "hidden"
+    masked = capture.apply_capture_style(c, "mask", ("#avatar",), color="#000000")
+    assert masked["matched"] == 1
+    box = json.loads(
+        js.evaluate(
+            c,
+            "JSON.stringify((() => { const m = document.querySelector('#cdpx-capture-masks div');"
+            " const r = m.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width,"
+            " h: r.height, bg: getComputedStyle(m).backgroundColor}; })())",
+        )
+    )
+    assert box == {"x": 400, "y": 30, "w": 64, "h": 64, "bg": "rgb(0, 0, 0)"}
+    settled = capture.apply_capture_style(c, "disable_animations")
+    assert settled["matched"] >= 1
+    running = "document.getAnimations().filter(a => a.playState === 'running').length"
+    assert js.evaluate(c, running) == 0
+    shot = tmp_path / "prepared.png"
+    capture.screenshot(c, str(shot), clip=(300, 0, 200, 120))
+    if evidence_case is not None:
+        evidence_case.attach_screenshot(shot, "prepared-capture")
+
+
 def test_json_endpoint_reachable_from_page(page):
     """The fixture server is reachable from the page's context: a real
     same-origin fetch succeeds and returns the expected JSON."""

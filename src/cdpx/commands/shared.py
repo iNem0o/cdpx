@@ -21,6 +21,7 @@ from cdpx.policy import (
     assert_authorized,
     assert_grant,
     assert_url_allowed,
+    authority_rank,
     command_semantics,
     max_authority,
 )
@@ -269,6 +270,14 @@ def preflight_scenario(args: CommandInvocation, prepared: scenarios.PreparedScen
         operation.action for operation in prepared.operations if operation.action is not None
     ]
     required = preflight_actions(args, scenario_actions)
+    # Operations without a browser action (waits, capture preparation) carry
+    # their own classification; the run needs the strongest of all.
+    for operation in prepared.operations:
+        if operation.action is None:
+            candidate = Authority(scenarios.operation_authority(operation))
+            if authority_rank(candidate) > authority_rank(required):
+                required = candidate
+    assert_grant(context, required, "scenario")
     if (
         scenario_spec.emulation
         or scenario_spec.intercept_rules

@@ -15,6 +15,13 @@ cdpx uses semantic versioning.
   as `{screenshot: {selector, padding}}`, `{screenshot: {clip: {...}}}` or
   `{screenshot: {full_page: true}}`; several screenshots at one checkpoint
   are numbered `-2`, `-3` after the first, which keeps its historical name.
+- Scenario steps `hide`, `mask` and `disable_animations` prepare a
+  deterministic capture without hand-written eval: `hide` adds a
+  `visibility: hidden !important` rule for current and later matches,
+  `mask` paints opaque boxes (`#FF00FF` by default) over the current
+  matches, and `disable_animations` settles running animations and zeroes
+  CSS animation/transition timings. They run a closed, data-only template
+  and require `privileged` authority, like `eval` and emulation.
 
 ### Fixed
 

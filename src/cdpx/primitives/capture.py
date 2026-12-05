@@ -13,10 +13,13 @@ import base64
 import json
 import math
 import pathlib
+import re
 from collections.abc import Iterable
+from typing import Any
 
 from cdpx.cdp_types import CDPEvent
 from cdpx.client import CDPClient, validate_time_budget
+from cdpx.primitives import js
 from cdpx.private_files import atomic_write_bytes
 from cdpx.security import RedactionContext, redact_text
 
@@ -296,3 +299,150 @@ def console_follow(
             emitted += 1
             if max_entries is not None and emitted >= max_entries:
                 return
+
+
+# -- capture preparation -------------------------------------------------------
+#
+# Closed, data-only templates that make a capture deterministic: hide noisy
+# elements, paint solid masks over sensitive or volatile ones, and stop CSS
+# animations/transitions. The selectors and the colour travel as JSON data;
+# rules go through CSSStyleSheet.insertRule, which parses exactly one rule,
+# so a selector can never smuggle extra declarations or rules.
+
+MAX_STYLE_SELECTORS = 50
+DEFAULT_MASK_COLOR = "#FF00FF"
+_MASK_COLOR_RE = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})\Z")
+STYLE_KINDS = ("hide", "mask", "disable_animations")
+
+_CAPTURE_STYLE_EXPR = r"""
+(() => {
+  const spec = __CDPX_SPEC__;
+  const styleId = "cdpx-capture-style";
+  let style = document.getElementById(styleId);
+  if (!style) {
+    style = document.createElement("style");
+    style.id = styleId;
+    (document.head || document.documentElement).appendChild(style);
+  }
+  const sheet = style.sheet;
+  const matches = (selector) => document.querySelectorAll(selector);
+  let matched = 0;
+  if (spec.kind === "hide") {
+    for (const selector of spec.selectors) {
+      matched += matches(selector).length;
+      sheet.insertRule(selector + " { visibility: hidden !important; }", sheet.cssRules.length);
+    }
+  } else if (spec.kind === "mask") {
+    const layerId = "cdpx-capture-masks";
+    let layer = document.getElementById(layerId);
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = layerId;
+      layer.setAttribute("aria-hidden", "true");
+      document.documentElement.appendChild(layer);
+    }
+    for (const selector of spec.selectors) {
+      for (const element of matches(selector)) {
+        const rect = element.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const box = document.createElement("div");
+        box.style.cssText = [
+          "position:absolute",
+          "left:" + (rect.left + window.scrollX) + "px",
+          "top:" + (rect.top + window.scrollY) + "px",
+          "width:" + rect.width + "px",
+          "height:" + rect.height + "px",
+          "background:" + spec.color,
+          "z-index:2147483647",
+          "pointer-events:none",
+          "margin:0",
+          "border:0",
+          "padding:0"
+        ].join(";");
+        layer.appendChild(box);
+        matched += 1;
+      }
+    }
+  } else if (spec.kind === "disable_animations") {
+    // Settle what is running first (finite: jump to the end state;
+    // infinite: cancel), then zero the timings of anything started later.
+    for (const animation of document.getAnimations()) {
+      const timing = animation.effect ? animation.effect.getComputedTiming() : null;
+      if (timing && timing.endTime !== Infinity) {
+        animation.finish();
+      } else {
+        animation.cancel();
+      }
+      matched += 1;
+    }
+    sheet.insertRule(
+      "*, *::before, *::after { animation-duration: 0s !important; " +
+      "animation-delay: 0s !important; transition-duration: 0s !important; " +
+      "transition-delay: 0s !important; scroll-behavior: auto !important; " +
+      "caret-color: transparent !important; }",
+      sheet.cssRules.length
+    );
+  }
+  return JSON.stringify({matched});
+})() /* __cdpx_capture_style */
+"""
+
+
+def validate_style_selectors(value: Any) -> tuple[str, ...]:
+    """Normalize one selector or a bounded list of CSS selectors."""
+    selectors = [value] if isinstance(value, str) else value
+    if not isinstance(selectors, list) or not selectors:
+        raise ValueError("selectors must be a non-empty string or list")
+    if len(selectors) > MAX_STYLE_SELECTORS:
+        raise ValueError(f"at most {MAX_STYLE_SELECTORS} selectors")
+    for selector in selectors:
+        if not isinstance(selector, str) or not selector.strip():
+            raise ValueError("selectors must be non-empty strings")
+        if any(marker in selector for marker in ("{", "}", "<", "/*")):
+            raise ValueError(f"unsupported character in selector: {selector}")
+    return tuple(selectors)
+
+
+def validate_mask_color(value: Any) -> str:
+    if not isinstance(value, str) or not _MASK_COLOR_RE.fullmatch(value):
+        raise ValueError("mask color must be #RGB or #RRGGBB")
+    return value
+
+
+def apply_capture_style(
+    client: CDPClient,
+    kind: str,
+    selectors: tuple[str, ...] = (),
+    *,
+    color: str = DEFAULT_MASK_COLOR,
+) -> dict:
+    """Prepare the current document for a deterministic capture.
+
+    ``hide`` keeps the layout and sets ``visibility: hidden`` on the current
+    and future matches; ``mask`` paints solid boxes over the current matches
+    at their measured position; ``disable_animations`` zeroes CSS animation
+    and transition timings and settles running Web Animations. Effects last
+    until the document is replaced.
+    """
+    if kind not in STYLE_KINDS:
+        raise ValueError(f"unknown capture style: {kind}")
+    if kind == "disable_animations":
+        selectors = ()
+    else:
+        selectors = validate_style_selectors(list(selectors))
+    spec = {"kind": kind, "selectors": list(selectors), "color": validate_mask_color(color)}
+    expr = _CAPTURE_STYLE_EXPR.replace("__CDPX_SPEC__", json.dumps(spec))
+    raw = js.evaluate(client, expr)
+    try:
+        payload = json.loads(raw) if isinstance(raw, str) else None
+    except json.JSONDecodeError:
+        payload = None
+    matched = payload.get("matched") if isinstance(payload, dict) else None
+    if isinstance(matched, bool) or not isinstance(matched, int):
+        raise ValueError(f"capture style {kind} not applied")
+    result: dict = {"kind": kind, "matched": matched}
+    if kind != "disable_animations":
+        result["selectors"] = len(selectors)
+    if kind == "mask":
+        result["color"] = color
+    return result

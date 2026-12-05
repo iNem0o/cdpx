@@ -3015,3 +3015,117 @@ steps:
     assert output.out == ""
     assert "--max-actions budget exceeded: 2 > 1" in output.err
     assert mock.commands == []
+
+
+def _style_specs(mock) -> list[dict]:
+    specs = []
+    for params in mock.commands_for("Runtime.evaluate"):
+        expression = params["expression"]
+        if "__cdpx_capture_style" in expression:
+            start = expression.index("const spec = ") + len("const spec = ")
+            specs.append(json.loads(expression[start : expression.index(";\n", start)]))
+    return specs
+
+
+def test_scenario_capture_preparation_steps_hide_mask_and_settle(mock, tmp_path):
+    """hide/mask/disable_animations send closed, data-only templates: the
+    selectors and the colour travel as JSON, never as script source."""
+    mock.on_eval("__cdpx_capture_style", json.dumps({"matched": 2}))
+    scenario = scenarios.parse(
+        {
+            "name": "deterministic_capture",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {"goto": "/admin"},
+                {"hide": [".sw-notification-center", "#banner"]},
+                {"mask": ".sw-avatar"},
+                {"mask": {"selectors": ["[data-relative-date]"], "color": "#000"}},
+                {"disable_animations": True, "capture": ["screenshot"]},
+            ],
+        }
+    )
+
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+
+    assert result["verdict"] == "pass", result["findings"]
+    assert _style_specs(mock) == [
+        {"kind": "hide", "selectors": [".sw-notification-center", "#banner"], "color": "#FF00FF"},
+        {"kind": "mask", "selectors": [".sw-avatar"], "color": "#FF00FF"},
+        {"kind": "mask", "selectors": ["[data-relative-date]"], "color": "#000"},
+        {"kind": "disable_animations", "selectors": [], "color": "#FF00FF"},
+    ]
+    assert result["steps"][1]["result"] == {"kind": "hide", "matched": 2, "selectors": 2}
+    assert result["steps"][3]["result"]["color"] == "#000"
+    assert result["steps"][4]["result"] == {"kind": "disable_animations", "matched": 2}
+
+
+def test_scenario_capture_preparation_failure_is_a_step_failure(mock, tmp_path):
+    mock.on_eval(
+        "__cdpx_capture_style",
+        {"raw": {"exceptionDetails": {"text": "SyntaxError: invalid selector"}}},
+    )
+    scenario = scenarios.parse(
+        {
+            "name": "bad_selector",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"hide": "div:::nope"}, {"goto": "/never"}],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "fail"
+    assert result["steps"][0]["ok"] is False and len(result["steps"]) == 1
+    assert mock.commands_for("Page.navigate") == []
+
+
+@pytest.mark.parametrize(
+    ("step", "message"),
+    [
+        ({"hide": []}, "non-empty"),
+        ({"hide": ["a { color: red"]}, "unsupported character"),
+        ({"hide": ["a"] * 51}, "at most 50"),
+        ({"mask": {"selectors": ["a"], "color": "red"}}, "#RGB"),
+        ({"mask": {"selectors": ["a"], "opacity": 1}}, "unknown field"),
+        ({"disable_animations": False}, "must be true"),
+    ],
+)
+def test_parse_rejects_invalid_capture_preparation(step, message):
+    with pytest.raises(scenarios.ScenarioUsageError, match=message):
+        scenarios.parse(
+            {"name": "bad", "context": {"base_url": "http://shop.test"}, "steps": [step]}
+        )
+
+
+def test_scenario_capture_preparation_requires_privileged_before_cdp(
+    mock, cli_manifest, capsys, tmp_path
+):
+    """Rewriting the page presentation is refused to an interaction session
+    before any CDP effect, and `scenario validate` announces privileged."""
+    import dataclasses
+
+    from cdpx.session import write_manifest
+
+    mock.cli_manifest = dataclasses.replace(cli_manifest, authority="interaction")
+    mock.cli_manifest_path = write_manifest(mock.cli_manifest)
+    scenario = tmp_path / "scenario.yml"
+    scenario.write_text(
+        """
+name: hide_banner
+context:
+  base_url: http://shop.test
+steps:
+  - goto: /
+  - hide: ["#banner"]
+""",
+        encoding="utf-8",
+    )
+    code, _, err = run_cli(mock, capsys, "scenario", "run", str(scenario))
+    assert code == 1 and "requires privileged" in err
+    assert mock.commands_for("Page.navigate") == []
+    assert main(["scenario", "validate", str(scenario)]) == 0
+    assert json.loads(capsys.readouterr().out)["required_authority"] == "privileged"

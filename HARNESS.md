@@ -71,7 +71,7 @@ The manifest authority is a cumulative ceiling:
 | --- | --- |
 | `observation` | authorized navigation, waiting, DOM reads, captures, console, network, SEO, metrics, AXTree, coverage, iframe and `tabs list`; never `eval` |
 | `interaction` | observation + `click`, `type`, `key`, `vitals --click` and equivalent composed actions |
-| `privileged` | interaction + `eval`, cookies, storage, profiler, interception and emulation |
+| `privileged` | interaction + `eval`, cookies, storage, profiler, interception, emulation and scenario capture preparation (`hide`, `mask`, `disable_animations`) |
 
 `record`, `replay` and `scenario` are preflighted in full; the required
 authority is the highest of their actions. An unknown or unclassified

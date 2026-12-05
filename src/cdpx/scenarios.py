@@ -30,7 +30,7 @@ from cdpx.artifacts import ArtifactClassification, ArtifactEntry, SecureArtifact
 from cdpx.cdp_types import CDPEvent
 from cdpx.client import CDPClient, CDPError, CDPTimeout
 from cdpx.orchestration import OrchestrationContext
-from cdpx.policy import PolicyError, assert_url_allowed, parse_exact_origin
+from cdpx.policy import PolicyError, action_authority, assert_url_allowed, parse_exact_origin
 from cdpx.primitives import (
     actions,
     capture,
@@ -64,6 +64,9 @@ STEP_ACTIONS = {
     "wait_text",
     "wait_ms",
     "viewport",
+    "hide",
+    "mask",
+    "disable_animations",
 }
 STEP_KEYS = STEP_ACTIONS | {"label", "capture"}
 #: Browser-free authority classification used by ``scenario validate``. It
@@ -76,6 +79,13 @@ STEP_AUTHORITY = {
     "key": "interaction",
     "eval": "privileged",
     "viewport": "privileged",
+    # Capture preparation rewrites the page's presentation (stylesheet rule,
+    # overlay boxes, settled animations). It runs a closed template, but it
+    # still mutates the document, so it stays behind the same boundary as
+    # eval and emulation.
+    "hide": "privileged",
+    "mask": "privileged",
+    "disable_animations": "privileged",
 }
 ASSERTIONS = {"no_console_errors", "network_errors_max", "text_contains"}
 ARTIFACTS = {"screenshot", "console", "network", "profiler", "vitals"}
@@ -226,6 +236,9 @@ class ScenarioOperation:
     frame_candidates: tuple[tuple[str, str, str], ...] = ()
     frame_mode: str = "insert_text"
     frame_key_delay_ms: int = 0
+    style_kind: str | None = None
+    style_selectors: tuple[str, ...] = ()
+    style_color: str = capture.DEFAULT_MASK_COLOR
 
 
 @dataclass(frozen=True)
@@ -604,6 +617,13 @@ def parse(
         artifacts=artifacts,
         composition=composition,
     )
+
+
+def operation_authority(operation: ScenarioOperation) -> str:
+    """Authority required by one prepared operation, as enforced at run time."""
+    if operation.action is not None:
+        return action_authority(operation.action).value
+    return STEP_AUTHORITY.get(operation.step.verb, "observation")
 
 
 def validation_result(scenario: Scenario) -> dict[str, Any]:
@@ -1144,6 +1164,16 @@ def _validate_step_value(verb: str, value: Any, prefix: str) -> None:
             raise ScenarioUsageError(
                 f"{prefix}{verb} must be an integer between 0 and {MAX_WAIT_MS}"
             )
+    elif verb == "hide":
+        try:
+            capture.validate_style_selectors(value)
+        except ValueError as error:
+            raise ScenarioUsageError(f"{prefix}{verb}: {error}") from error
+    elif verb == "mask":
+        _mask_spec(value, f"{prefix}{verb}")
+    elif verb == "disable_animations":
+        if value is not True:
+            raise ScenarioUsageError(f"{prefix}{verb} must be true")
     elif verb == "viewport":
         if value not in emulation.VIEWPORT_PROFILES:
             raise ScenarioUsageError(
@@ -1252,6 +1282,19 @@ def _validate_step_value(verb: str, value: Any, prefix: str) -> None:
             raise ScenarioUsageError(f"{prefix}{verb} requires an object with secret_ref")
 
 
+def _mask_spec(value: Any, field: str) -> tuple[tuple[str, ...], str]:
+    selectors: Any = value
+    color = capture.DEFAULT_MASK_COLOR
+    if isinstance(value, dict):
+        _unknown(value, {"selectors", "color"}, f"{field}.")
+        selectors = value.get("selectors")
+        color = value.get("color", color)
+    try:
+        return capture.validate_style_selectors(selectors), capture.validate_mask_color(color)
+    except ValueError as error:
+        raise ScenarioUsageError(f"{field}: {error}") from error
+
+
 def _validate_exact_frame_origin(value: str, field: str) -> None:
     try:
         parse_exact_origin(value)
@@ -1289,6 +1332,19 @@ def prepare(scenario: Scenario, context: OrchestrationContext) -> PreparedScenar
             operation = ScenarioOperation(step, action=ViewportAction(step.value))
         elif step.verb == "eval":
             operation = ScenarioOperation(step, action=EvalAction(step.value))
+        elif step.verb == "hide":
+            operation = ScenarioOperation(
+                step,
+                style_kind="hide",
+                style_selectors=capture.validate_style_selectors(step.value),
+            )
+        elif step.verb == "mask":
+            selectors, color = _mask_spec(step.value, step.label)
+            operation = ScenarioOperation(
+                step, style_kind="mask", style_selectors=selectors, style_color=color
+            )
+        elif step.verb == "disable_animations":
+            operation = ScenarioOperation(step, style_kind="disable_animations")
         elif step.verb == "type":
             operation = ScenarioOperation(
                 step,
@@ -1401,6 +1457,13 @@ def _run_operation(
                 _current_url(client, timeout=remaining() if remaining is not None else None),
                 allowed_origins,
             ),
+        )
+    if operation.style_kind is not None:
+        return capture.apply_capture_style(
+            client,
+            operation.style_kind,
+            operation.style_selectors,
+            color=operation.style_color,
         )
     if operation.wait_kind == "visible" and operation.selector is not None:
         return nav.wait_for_visible(client, operation.selector, timeout=timeout)

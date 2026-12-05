@@ -238,6 +238,9 @@ SCENARIO_STEP_EXAMPLES: dict[str, dict] = {
     "wait_text": {"wait_text": ["#status", "ok"]},
     "wait_ms": {"wait_ms": 250},
     "viewport": {"viewport": "mobile"},
+    "hide": {"hide": [".sw-notification-center", "#cookie-banner"]},
+    "mask": {"mask": {"selectors": [".sw-avatar"], "color": "#222222"}},
+    "disable_animations": {"disable_animations": True},
 }
 
 
@@ -298,7 +301,7 @@ def test_scenario_validate_authority_matches_run_preflight_for_every_step(monkey
     run preflight will demand for the same materialized actions."""
     from cdpx import scenarios
     from cdpx.orchestration import OrchestrationContext
-    from cdpx.policy import max_authority
+    from cdpx.policy import Authority, authority_rank
 
     monkeypatch.setenv("CONTRACT_SECRET", "contract-secret-value")
     context = OrchestrationContext.from_origins("http://*.test,https://*.test")
@@ -306,8 +309,10 @@ def test_scenario_validate_authority_matches_run_preflight_for_every_step(monkey
         scenario = scenarios.parse(_example_scenario(step))
         planned = scenarios.validation_result(scenario)["required_authority"]
         prepared = scenarios.prepare(scenario, context)
-        actions = [op.action for op in prepared.operations if op.action is not None]
-        enforced = max_authority(actions).value
+        enforced = max(
+            (scenarios.operation_authority(op) for op in prepared.operations),
+            key=lambda value: authority_rank(Authority(value)),
+        )
         assert planned == enforced, f"{verb}: validate={planned} run={enforced}"
 
 
@@ -342,3 +347,30 @@ def test_structured_screenshot_capture_schema_matches_the_parser():
         except scenarios.ScenarioUsageError:
             continue
         raise AssertionError(f"parser accepted {options}")
+
+
+def test_capture_preparation_schema_matches_the_parser():
+    from cdpx import scenarios
+
+    validator = _scenario_schema_validator()
+    cases = [
+        ({"hide": "#banner"}, True),
+        ({"hide": ["a", "b"]}, True),
+        ({"hide": []}, False),
+        ({"hide": ["a { color: red"]}, False),
+        ({"hide": ["a /* x */"]}, False),
+        ({"mask": {"selectors": "a", "color": "#abc"}}, True),
+        ({"mask": {"selectors": ["a"], "color": "red"}}, False),
+        ({"mask": {"color": "#abc"}}, False),
+        ({"disable_animations": True}, True),
+        ({"disable_animations": False}, False),
+    ]
+    for step, valid in cases:
+        document = _example_scenario(step)
+        assert validator.is_valid(document) is valid, step
+        try:
+            scenarios.parse(document)
+            parsed = True
+        except scenarios.ScenarioUsageError:
+            parsed = False
+        assert parsed is valid, step

@@ -176,7 +176,8 @@ workflows:
 
 Authorities are cumulative: `observation` permits bounded reads,
 `interaction` adds trusted input, and `privileged` covers JavaScript,
-cookies, storage, profiler access, interception and emulation. Composed
+cookies, storage, profiler access, interception, emulation and scenario
+capture preparation. Composed
 commands are checked before the first browser effect.
 
 Versioned `cdpx.scenario/v1` journeys may include reusable local

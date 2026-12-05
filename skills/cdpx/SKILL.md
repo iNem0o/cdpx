@@ -63,7 +63,8 @@ Choose the lowest level covering the complete task:
 - `interaction`: observation plus click, type, key and equivalent composed
   actions.
 - `privileged`: interaction plus eval, cookies, storage, profiler,
-  interception and emulation.
+  interception, emulation and scenario capture preparation (`hide`, `mask`,
+  `disable_animations`).
 
 Preflight `record`, `replay` and `scenario` at the highest authority required by
 any contained action. `cdpx scenario validate <file.yml>` compiles a scenario

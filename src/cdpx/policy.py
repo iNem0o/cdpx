@@ -239,6 +239,11 @@ def action_authority(action: BrowserAction) -> Authority:
     raise PolicyError(f"action not classified by policy: {action!r}")
 
 
+def authority_rank(authority: Authority) -> int:
+    """Ordinal of an authority in the cumulative observation < privileged ladder."""
+    return _AUTHORITY_RANK[authority]
+
+
 def max_authority(actions: list[Any]) -> Authority:
     required = Authority.OBSERVATION
     for item in actions:

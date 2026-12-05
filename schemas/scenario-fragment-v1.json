@@ -342,6 +342,72 @@
         "capture": {"$ref": "#/$defs/capture"}
       }
     },
+    "styleSelectors": {
+      "oneOf": [
+        {"$ref": "#/$defs/styleSelector"},
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {"$ref": "#/$defs/styleSelector"}
+        }
+      ]
+    },
+    "styleSelector": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!.*[{}<])(?!.*/\\*).*\\S.*$"
+    },
+    "hideStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hide"],
+      "properties": {
+        "hide": {
+          "$ref": "#/$defs/styleSelectors",
+          "description": "visibility: hidden !important on current and future matches of the current document; requires privileged authority."
+        },
+        "label": {"$ref": "#/$defs/label"},
+        "capture": {"$ref": "#/$defs/capture"}
+      }
+    },
+    "maskStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mask"],
+      "properties": {
+        "mask": {
+          "description": "Solid boxes painted over the current matches at their measured position; requires privileged authority.",
+          "oneOf": [
+            {"$ref": "#/$defs/styleSelectors"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["selectors"],
+              "properties": {
+                "selectors": {"$ref": "#/$defs/styleSelectors"},
+                "color": {"type": "string", "pattern": "^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$", "default": "#FF00FF"}
+              }
+            }
+          ]
+        },
+        "label": {"$ref": "#/$defs/label"},
+        "capture": {"$ref": "#/$defs/capture"}
+      }
+    },
+    "disableAnimationsStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["disable_animations"],
+      "properties": {
+        "disable_animations": {
+          "const": true,
+          "description": "Zero CSS animation/transition timings and settle running Web Animations; requires privileged authority."
+        },
+        "label": {"$ref": "#/$defs/label"},
+        "capture": {"$ref": "#/$defs/capture"}
+      }
+    },
     "step": {
       "oneOf": [
         {"$ref": "#/$defs/includeStep"},
@@ -354,7 +420,10 @@
         {"$ref": "#/$defs/evalStep"},
         {"$ref": "#/$defs/waitTextStep"},
         {"$ref": "#/$defs/waitMsStep"},
-        {"$ref": "#/$defs/viewportStep"}
+        {"$ref": "#/$defs/viewportStep"},
+        {"$ref": "#/$defs/hideStep"},
+        {"$ref": "#/$defs/maskStep"},
+        {"$ref": "#/$defs/disableAnimationsStep"}
       ]
     }
   }

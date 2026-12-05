@@ -8,11 +8,18 @@
     #card { position: absolute; left: 40px; top: 30px; width: 240px; height: 120px; background: #2a6; }
     #offscreen { position: absolute; left: 10px; top: 2400px; width: 200px; height: 80px; background: #36c; }
     #spacer { height: 2600px; }
+    .toast { position: fixed; right: 16px; top: 16px; width: 180px; height: 40px; background: #333; color: #fff; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    #spinner { position: absolute; left: 320px; top: 30px; width: 40px; height: 40px; background: #c33; animation: spin 1s linear infinite; }
+    #avatar { position: absolute; left: 400px; top: 30px; width: 64px; height: 64px; background: #fc0; }
   </style>
 </head>
 <body>
   <div id="card">Card</div>
   <div id="offscreen">Below the fold</div>
+  <div class="toast">Saved</div>
+  <div id="spinner"></div>
+  <div id="avatar">JD</div>
   <div id="spacer"></div>
 </body>
 </html>
