@@ -660,6 +660,48 @@ def test_screenshot_format_jpeg(mock, capsys, tmp_path):
     assert mock.commands_for("Page.captureScreenshot")[0]["format"] == "jpeg"
 
 
+def test_screenshot_selector_and_clip_crop_the_capture(mock, capsys):
+    """--selector and --clip crop the capture; the output reports the
+    region actually captured and keeps the opaque classification."""
+    code, out, err = run(mock, capsys, "screenshot", "-o", "card.png", "--selector", "#card")
+    data = json.loads(out)
+    assert code == 0, err
+    assert data["clip"] == {"x": 10.0, "y": 20.0, "width": 100.0, "height": 50.0}
+    assert data["selector"] == "#card" and data["classification"] == "opaque-restricted"
+    code, out, err = run(mock, capsys, "screenshot", "-o", "zone.png", "--clip", "0,0,320,200")
+    assert code == 0, err
+    assert mock.commands_for("Page.captureScreenshot")[1]["clip"]["width"] == 320.0
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--selector", "#a", "--full-page"],
+        ["--selector", "#a", "--clip", "0,0,1,1"],
+        ["--clip", "0,0,1"],
+        ["--padding", "8"],
+        ["--selector", "#a", "--padding", "-1"],
+    ],
+)
+def test_screenshot_region_usage_errors_exit_2_without_cdp(mock, capsys, argv):
+    try:
+        code, _, _ = run(mock, capsys, "screenshot", *argv)
+    except SystemExit as exit_error:
+        code = exit_error.code
+    assert code == 2
+    assert mock.commands_for("Page.captureScreenshot") == []
+
+
+def test_screenshot_missing_element_exits_1_without_artifact(mock, capsys):
+    mock.on_eval(
+        "__cdpx_capture_geometry",
+        json.dumps({"viewport": {"x": 0, "y": 0, "width": 8, "height": 6}, "found": False}),
+    )
+    code, _, err = run(mock, capsys, "screenshot", "-o", "gone.png", "--selector", "#gone")
+    assert code == 1 and "selector not found" in err
+    assert mock.commands_for("Page.captureScreenshot") == []
+
+
 RECT = json.dumps({"x": 0, "y": 0, "width": 10, "height": 10})
 
 # Dispatch net: each subcommand traverses argparse -> _client -> primitive

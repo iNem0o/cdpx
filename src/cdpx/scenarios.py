@@ -176,9 +176,20 @@ class ProfilerCapture:
 
 
 @dataclass(frozen=True)
+class ScreenshotCapture:
+    """Structured screenshot capture: one element, one region or the full page."""
+
+    selector: str | None = None
+    clip: tuple[float, float, float, float] | None = None
+    padding: float = 0.0
+    full_page: bool = False
+
+
+@dataclass(frozen=True)
 class CaptureSpec:
     kind: str
     profiler: ProfilerCapture | None = None
+    screenshot: ScreenshotCapture | None = None
 
 
 @dataclass
@@ -1003,8 +1014,15 @@ def _parse_capture_item(value: Any, field: str) -> CaptureSpec:
             raise ScenarioUsageError(f"{field}: unknown artifact: {value}")
         return CaptureSpec(value)
     if not isinstance(value, dict):
-        raise ScenarioUsageError(f"{field} must be an artifact name or profiler object")
-    _unknown(value, {"profiler"}, f"{field}.")
+        raise ScenarioUsageError(
+            f"{field} must be an artifact name, a profiler object or a screenshot object"
+        )
+    _unknown(value, {"profiler", "screenshot"}, f"{field}.")
+    if set(value) == {"screenshot"}:
+        return CaptureSpec(
+            "screenshot",
+            screenshot=_parse_screenshot_capture(value["screenshot"], f"{field}.screenshot"),
+        )
     if set(value) != {"profiler"}:
         raise ScenarioUsageError(f"{field} must declare exactly one profiler capture")
     options = value["profiler"]
@@ -1022,6 +1040,42 @@ def _parse_capture_item(value: Any, field: str) -> CaptureSpec:
         else None
     )
     return CaptureSpec("profiler", ProfilerCapture(panels=panels, request=request))
+
+
+def _parse_screenshot_capture(value: Any, field: str) -> ScreenshotCapture:
+    if not isinstance(value, dict):
+        raise ScenarioUsageError(f"{field} must be an object")
+    _unknown(value, {"selector", "clip", "padding", "full_page"}, f"{field}.")
+    selector = value.get("selector")
+    if "selector" in value and (not isinstance(selector, str) or not selector):
+        raise ScenarioUsageError(f"{field}.selector must be a non-empty string")
+    full_page = value.get("full_page", False)
+    if not isinstance(full_page, bool):
+        raise ScenarioUsageError(f"{field}.full_page must be boolean")
+    clip: tuple[float, float, float, float] | None = None
+    if "clip" in value:
+        raw_clip = value["clip"]
+        if not isinstance(raw_clip, dict):
+            raise ScenarioUsageError(f"{field}.clip must be an object {{x, y, width, height}}")
+        _unknown(raw_clip, {"x", "y", "width", "height"}, f"{field}.clip.")
+        if set(raw_clip) != {"x", "y", "width", "height"}:
+            raise ScenarioUsageError(f"{field}.clip requires x, y, width and height")
+        try:
+            clip = capture.validate_clip(
+                raw_clip["x"], raw_clip["y"], raw_clip["width"], raw_clip["height"]
+            )
+        except ValueError as error:
+            raise ScenarioUsageError(f"{field}.clip: {error}") from error
+    if sum((selector is not None, clip is not None, full_page)) > 1:
+        raise ScenarioUsageError(f"{field}: selector, clip and full_page are mutually exclusive")
+    padding = value.get("padding", 0)
+    try:
+        padding = capture.validate_padding(padding)
+    except ValueError as error:
+        raise ScenarioUsageError(f"{field}.padding: {error}") from error
+    if padding and selector is None:
+        raise ScenarioUsageError(f"{field}.padding requires selector")
+    return ScreenshotCapture(selector=selector, clip=clip, padding=padding, full_page=full_page)
 
 
 def _parse_profiler_panels(value: Any, field: str) -> tuple[str, ...]:
@@ -1497,9 +1551,20 @@ def _capture_many(
     index: int | None,
     timeout: float,
 ) -> None:
+    seen: dict[str, int] = {}
     for artifact in artifacts:
+        seen[artifact.kind] = seen.get(artifact.kind, 0) + 1
         try:
-            _capture_one(client, collector, run_state, artifact, label, index, timeout)
+            _capture_one(
+                client,
+                collector,
+                run_state,
+                artifact,
+                label,
+                index,
+                timeout,
+                ordinal=seen[artifact.kind],
+            )
         except ACTION_ERRORS as e:
             run_state.finding(
                 "artifact_failed",
@@ -1516,17 +1581,35 @@ def _capture_one(
     label: str,
     index: int | None,
     timeout: float,
+    *,
+    ordinal: int = 1,
 ) -> None:
     kind = artifact.kind
     stem = f"final-{kind}" if index is None else f"{index:03d}-{slugify(label)}-{kind}"
+    if ordinal > 1:
+        # Several captures of one kind at a checkpoint (e.g. two element
+        # crops): the first keeps the historical name, the next are numbered.
+        stem = f"{stem}-{ordinal}"
     if kind == "screenshot":
-        result = capture.screenshot(client, str(run_state.evidence_dir / f"{stem}.png"))
+        options = artifact.screenshot or ScreenshotCapture()
+        result = capture.screenshot(
+            client,
+            str(run_state.evidence_dir / f"{stem}.png"),
+            full_page=options.full_page,
+            selector=options.selector,
+            clip=options.clip,
+            padding=options.padding,
+        )
         entry = run_state.writer.register_file(
             result["path"],
             classification=ArtifactClassification.OPAQUE_RESTRICTED,
             upload_allowed=False,
         )
-        run_state.artifacts.append(_artifact("screenshot", label, entry, run_state.evidence_dir))
+        record = _artifact("screenshot", label, entry, run_state.evidence_dir)
+        for key in ("full_page", "clip", "selector", "padding"):
+            if key in result and (key != "full_page" or result[key]):
+                record[key] = result[key]
+        run_state.artifacts.append(record)
         return
     if kind == "console":
         entry = run_state.writer.write_json(f"{stem}.json", collector.console())

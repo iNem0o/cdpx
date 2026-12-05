@@ -64,7 +64,7 @@ cdpx text "#result"
 
 | CLI | Use case | Why |
 |---|---|---|
-| `cdpx screenshot [-o f.png] [--full-page] [--format png\|jpeg]` | pixel vision: CSS bugs, rendering | when text isn't enough; JPEG to lighten the load |
+| `cdpx screenshot [-o f.png] [--full-page\|--selector css\|--clip x,y,w,h] [--padding px] [--format png\|jpeg]` | pixel vision: CSS bugs, rendering, documentation crops | when text isn't enough; an element or region crop keeps only the relevant pixels; JPEG to lighten the load |
 | `cdpx pdf [-o f.pdf]` | freeze a page as PDF | printable proof of state, print rendering |
 | `cdpx console [--duration s]` | logs + JS exceptions | THE missing feedback: a broken front end shows up in the console first |
 | `cdpx console --follow --max N` | NDJSON stream of logs | continuous agentic loop, boundable via `--max` |

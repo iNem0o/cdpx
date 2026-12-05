@@ -305,6 +305,92 @@ def test_scenario_viewport_step_applies_device_metrics(mock, tmp_path):
     ]
 
 
+def test_scenario_structured_screenshots_crop_elements_and_regions(mock, tmp_path):
+    """A checkpoint can keep several crops: an element with padding and a
+    document region. The first screenshot keeps the historical file name,
+    the next ones are numbered, and every crop records its region."""
+    scenario = scenarios.parse(
+        {
+            "name": "doc_captures",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [
+                {
+                    "label": "rules",
+                    "goto": "/admin",
+                    "capture": [
+                        {"screenshot": {"selector": "#rule-builder", "padding": 8}},
+                        {"screenshot": {"clip": {"x": 0, "y": 0, "width": 640, "height": 400}}},
+                        "screenshot",
+                    ],
+                }
+            ],
+            "artifacts": [{"screenshot": {"full_page": True}}],
+        }
+    )
+
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+
+    assert result["verdict"] == "pass", result["findings"]
+    shots = [artifact for artifact in result["artifacts"] if artifact["type"] == "screenshot"]
+    assert [Path(shot["path"]).name for shot in shots] == [
+        "000-rules-screenshot.png",
+        "000-rules-screenshot-2.png",
+        "000-rules-screenshot-3.png",
+        "final-screenshot.png",
+    ]
+    assert shots[0]["selector"] == "#rule-builder" and shots[0]["padding"] == 8
+    assert shots[0]["clip"] == {"x": 2.0, "y": 12.0, "width": 116.0, "height": 66.0}
+    assert shots[1]["clip"] == {"x": 0.0, "y": 0.0, "width": 640.0, "height": 400.0}
+    assert "clip" not in shots[2] and shots[3]["full_page"] is True
+    captures = mock.commands_for("Page.captureScreenshot")
+    assert [("clip" in params) for params in captures] == [True, True, False, False]
+    assert captures[3]["captureBeyondViewport"] is True
+
+
+def test_scenario_missing_screenshot_element_is_an_artifact_finding(mock, tmp_path):
+    mock.on_eval(
+        "__cdpx_capture_geometry",
+        json.dumps({"viewport": {"x": 0, "y": 0, "width": 8, "height": 6}, "found": False}),
+    )
+    scenario = scenarios.parse(
+        {
+            "name": "missing_crop",
+            "context": {"base_url": "http://shop.test"},
+            "steps": [{"goto": "/", "capture": [{"screenshot": {"selector": "#gone"}}]}],
+        }
+    )
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path, settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "fail"
+    assert result["findings"][0]["code"] == "artifact_failed"
+    assert "selector not found" in result["findings"][0]["message"]
+
+
+def test_structured_screenshot_stays_forbidden_after_frame_type():
+    with pytest.raises(scenarios.ScenarioUsageError, match="screenshot forbidden"):
+        scenarios.parse(
+            {
+                "name": "psp",
+                "context": {"base_url": "https://shop.test"},
+                "steps": [
+                    {
+                        "frame_type": {
+                            "selector": "iframe",
+                            "frame_origin": "https://psp.test",
+                            "secret_ref": "CARD",
+                        }
+                    },
+                    {"wait_ms": 0, "capture": [{"screenshot": {"selector": "#ok"}}]},
+                ],
+            }
+        )
+
+
 def test_parse_rejects_unknown_viewport_profile():
     with pytest.raises(scenarios.ScenarioUsageError, match="viewport"):
         scenarios.parse(

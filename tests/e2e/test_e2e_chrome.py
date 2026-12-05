@@ -3716,6 +3716,34 @@ def test_full_page_screenshot_captures_long_page(page, tmp_path, evidence_case):
     assert full.read_bytes().startswith(b"\x89PNG")
 
 
+def _png_size(path: Path) -> tuple[int, int]:
+    header = path.read_bytes()[:24]
+    assert header.startswith(b"\x89PNG\r\n\x1a\n")
+    return int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
+
+
+def test_screenshot_element_and_region_crops_real(page, tmp_path, evidence_case):
+    """Element and region captures crop real Chrome pixels to the CSS box:
+    the PNG dimensions equal the element box plus padding, including an
+    element below the fold, and the page scroll position is untouched."""
+    c, base = page
+    nav.navigate(c, f"{base}/capture.html")
+    dpr = js.evaluate(c, "window.devicePixelRatio")
+    card = tmp_path / "card.png"
+    res = capture.screenshot(c, str(card), selector="#card", padding=10)
+    assert res["clip"] == {"x": 30.0, "y": 20.0, "width": 260.0, "height": 140.0}
+    assert _png_size(card) == (round(260 * dpr), round(140 * dpr))
+    below = tmp_path / "below.png"
+    capture.screenshot(c, str(below), selector="#offscreen")
+    assert _png_size(below) == (round(200 * dpr), round(80 * dpr))
+    region = tmp_path / "region.png"
+    capture.screenshot(c, str(region), clip=(0, 0, 120, 60))
+    assert _png_size(region) == (round(120 * dpr), round(60 * dpr))
+    assert js.evaluate(c, "window.scrollY") == 0
+    if evidence_case is not None:
+        evidence_case.attach_screenshot(card, "element-screenshot")
+
+
 def test_json_endpoint_reachable_from_page(page):
     """The fixture server is reachable from the page's context: a real
     same-origin fetch succeeds and returns the expected JSON."""

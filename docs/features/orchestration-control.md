@@ -495,6 +495,14 @@ Supported executable schema (`cdpx.scenario/v1`):
   These proofs are collected immediately after the step, even
   if the step fails. `profiler` also accepts the structured form documented
   below; only one profiler capture is allowed at each checkpoint.
+  `screenshot` also accepts a structured form, `{screenshot: {selector,
+  padding}}`, `{screenshot: {clip: {x, y, width, height}}}` or
+  `{screenshot: {full_page: true}}`, with the same semantics as the CLI
+  `screenshot --selector/--clip/--full-page` options. A checkpoint may hold
+  several screenshots: the first keeps the `NNN-label-screenshot.png` name,
+  the next ones are suffixed `-2`, `-3`, and each artifact records its
+  `clip`/`selector`/`padding`. A missing element is an `artifact_failed`
+  finding, like any other unavailable proof.
 - Assertions: `no_console_errors`, `network_errors_max`, `text_contains`.
 - `artifacts`: same types as `capture`, collected at the end of the
   scenario.
@@ -539,6 +547,16 @@ artifacts:
   - network
   - profiler
   - vitals
+```
+
+Documentation crops at one checkpoint:
+
+```yaml
+  - label: rule_builder
+    wait_visible: ".sw-condition-tree"
+    capture:
+      - screenshot: {selector: ".sw-condition-tree", padding: 8}
+      - screenshot: {clip: {x: 0, y: 0, width: 1440, height: 120}}
 ```
 
 A profiler capture may select panels and the last observed request matching

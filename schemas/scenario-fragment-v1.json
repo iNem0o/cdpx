@@ -40,8 +40,48 @@
     "captureItem": {
       "oneOf": [
         {"$ref": "#/$defs/artifact"},
-        {"$ref": "#/$defs/profilerCapture"}
+        {"$ref": "#/$defs/profilerCapture"},
+        {"$ref": "#/$defs/screenshotCapture"}
       ]
+    },
+    "screenshotCapture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["screenshot"],
+      "properties": {
+        "screenshot": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Crop to one element (selector, optional padding), to a document region (clip), or capture the full page.",
+          "properties": {
+            "selector": {"type": "string", "minLength": 1},
+            "clip": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["x", "y", "width", "height"],
+              "properties": {
+                "x": {"type": "number", "minimum": 0},
+                "y": {"type": "number", "minimum": 0},
+                "width": {"type": "number", "exclusiveMinimum": 0, "maximum": 16384},
+                "height": {"type": "number", "exclusiveMinimum": 0, "maximum": 16384}
+              }
+            },
+            "padding": {"type": "number", "minimum": 0, "maximum": 512},
+            "full_page": {"type": "boolean"}
+          },
+          "allOf": [
+            {"not": {"required": ["selector", "clip"]}},
+            {
+              "if": {"required": ["full_page"], "properties": {"full_page": {"const": true}}},
+              "then": {"not": {"anyOf": [{"required": ["selector"]}, {"required": ["clip"]}]}}
+            },
+            {
+              "if": {"required": ["padding"], "properties": {"padding": {"exclusiveMinimum": 0}}},
+              "then": {"required": ["selector"]}
+            }
+          ]
+        }
+      }
     },
     "profilerCaptureItem": {
       "oneOf": [

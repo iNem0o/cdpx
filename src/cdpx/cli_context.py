@@ -47,6 +47,8 @@ class CommandOptions:
     key: str | None = None
     output: str | None = None
     full_page: bool = False
+    clip: tuple[float, float, float, float] | None = None
+    padding: float = 0.0
     fmt: str = "png"
     duration: float = 2.0
     follow: bool = False
@@ -114,6 +116,8 @@ class CommandOptions:
             key=cast(str | None, values.get("key")),
             output=cast(str | None, values.get("output")),
             full_page=bool(values.get("full_page", False)),
+            clip=cast(tuple[float, float, float, float] | None, values.get("clip")),
+            padding=float(values.get("padding", 0.0)),
             fmt=cast(str, values.get("fmt", "png")),
             duration=float(values.get("duration", 2.0)),
             follow=bool(values.get("follow", False)),

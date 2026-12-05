@@ -279,6 +279,17 @@ class MockCDP:
             if "window.location.href" in expr:
                 value = self.targets.get(tid, {}).get("url", "about:blank")
                 return {"result": {"type": "str", "value": value}}, None, events
+            if "__cdpx_capture_geometry" in expr:
+                # Default page: an 800x600 viewport at the document origin
+                # and a 100x50 element at (10, 20) for any selector.
+                value = json.dumps(
+                    {
+                        "viewport": {"x": 0, "y": 0, "width": 800, "height": 600},
+                        "found": True,
+                        "box": {"x": 10, "y": 20, "width": 100, "height": 50},
+                    }
+                )
+                return {"result": {"type": "str", "value": value}}, None, events
             if "__cdpx_rgaa_environment" in expr:
                 value = json.dumps(
                     {

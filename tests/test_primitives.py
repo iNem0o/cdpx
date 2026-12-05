@@ -851,6 +851,83 @@ def test_screenshot_writes_valid_png(mock, client, tmp_path):
     assert mock.commands_for("Page.captureScreenshot")[0]["captureBeyondViewport"] is True
 
 
+def test_screenshot_selector_clips_to_the_element_box_without_scrolling(mock, client, tmp_path):
+    """An element capture reads the box in document coordinates and crops
+    the capture to it (plus padding), without scrolling or mutating the
+    page: a visible element needs no larger capture surface."""
+    out = tmp_path / "element.png"
+    res = capture.screenshot(client, str(out), selector="#card", padding=4)
+    params = mock.commands_for("Page.captureScreenshot")[0]
+    #: the mock element is 100x50 at (10, 20); padding grows each side
+    assert params["clip"] == {"x": 6.0, "y": 16.0, "width": 108.0, "height": 58.0, "scale": 1}
+    assert "captureBeyondViewport" not in params
+    assert res["clip"] == {"x": 6.0, "y": 16.0, "width": 108.0, "height": 58.0}
+    assert res["selector"] == "#card" and res["padding"] == 4
+    assert out.read_bytes().startswith(b"\x89PNG")
+    #: the geometry probe is read-only: no scrollIntoView, no style write
+    probe = mock.commands_for("Runtime.evaluate")[0]["expression"]
+    assert "scrollIntoView" not in probe and ".style" not in probe
+
+
+def test_screenshot_padding_never_reaches_before_the_document_origin(mock, client, tmp_path):
+    capture.screenshot(client, str(tmp_path / "e.png"), selector="#card", padding=50)
+    clip = mock.commands_for("Page.captureScreenshot")[0]["clip"]
+    assert clip["x"] == 0 and clip["y"] == 0
+    assert clip["width"] == 160 and clip["height"] == 120
+
+
+def test_screenshot_region_outside_viewport_requests_beyond_viewport(mock, client, tmp_path):
+    capture.screenshot(client, str(tmp_path / "r.png"), clip=(0, 900, 300, 200))
+    params = mock.commands_for("Page.captureScreenshot")[0]
+    assert params["clip"] == {"x": 0.0, "y": 900.0, "width": 300.0, "height": 200.0, "scale": 1}
+    assert params["captureBeyondViewport"] is True
+
+
+@pytest.mark.parametrize(
+    ("geometry", "message"),
+    [
+        ({"viewport": {"x": 0, "y": 0, "width": 8, "height": 6}, "found": False}, "not found"),
+        (
+            {
+                "viewport": {"x": 0, "y": 0, "width": 8, "height": 6},
+                "found": True,
+                "box": {"x": 1, "y": 1, "width": 0, "height": 5},
+            },
+            "empty box",
+        ),
+    ],
+)
+def test_screenshot_selector_fails_before_capture(mock, client, tmp_path, geometry, message):
+    mock.on_eval("__cdpx_capture_geometry", json.dumps(geometry))
+    with pytest.raises(capture.CaptureTargetError, match=message):
+        capture.screenshot(client, str(tmp_path / "x.png"), selector="#missing")
+    assert mock.commands_for("Page.captureScreenshot") == []
+    assert not (tmp_path / "x.png").exists()
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"full_page": True, "selector": "#a"},
+        {"selector": "#a", "clip": (0, 0, 1, 1)},
+        {"padding": 3},
+        {"clip": (0, 0, 0, 10)},
+        {"clip": (-1, 0, 10, 10)},
+        {"selector": "#a", "padding": 513},
+    ],
+)
+def test_screenshot_rejects_ambiguous_regions_before_cdp(mock, client, tmp_path, kwargs):
+    with pytest.raises(ValueError):
+        capture.screenshot(client, str(tmp_path / "x.png"), **kwargs)
+    assert mock.commands_for("Page.captureScreenshot") == []
+
+
+@pytest.mark.parametrize("value", ["1,2,3", "a,b,c,d", "0,0,0,5", "0,0,nan,5", "0,0,20000,5"])
+def test_parse_clip_rejects_invalid_regions(value):
+    with pytest.raises(ValueError):
+        capture.parse_clip(value)
+
+
 def test_pdf_writes_valid_signature(mock, client, tmp_path):
     """The PDF export writes a file with a valid %PDF signature and protects
     it at 0600 like any produced evidence."""

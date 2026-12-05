@@ -105,12 +105,46 @@ def cmd_storage(args) -> None:
         _out(args, result)
 
 
+def _clip_argument(value: str) -> tuple[float, float, float, float]:
+    try:
+        return capture.parse_clip(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def _padding_argument(value: str) -> float:
+    try:
+        return capture.validate_padding(float(value))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def register_commands(
     sub: argparse._SubParsersAction[argparse.ArgumentParser],
 ) -> None:
     parser = sub.add_parser("screenshot", help="PNG or JPEG screenshot")
     parser.add_argument("-o", "--output", default="screenshot.png")
-    parser.add_argument("--full-page", action="store_true")
+    region = parser.add_mutually_exclusive_group()
+    region.add_argument("--full-page", action="store_true")
+    region.add_argument(
+        "--selector",
+        default=None,
+        help="crop the capture to the first element matching this CSS selector",
+    )
+    region.add_argument(
+        "--clip",
+        type=_clip_argument,
+        default=None,
+        metavar="X,Y,W,H",
+        help="crop to a region in CSS pixels, document coordinates",
+    )
+    parser.add_argument(
+        "--padding",
+        type=_padding_argument,
+        default=0.0,
+        metavar="PX",
+        help="extra CSS pixels around --selector (0-512)",
+    )
     parser.add_argument("--format", dest="fmt", choices=["png", "jpeg"], default="png")
     parser.set_defaults(func=cmd_screenshot)
 

@@ -83,6 +83,7 @@ def test_scenario_and_fragment_schemas_publish_the_composition_contract():
     assert capture_item["oneOf"] == [
         {"$ref": "#/$defs/artifact"},
         {"$ref": "#/$defs/profilerCapture"},
+        {"$ref": "#/$defs/screenshotCapture"},
     ]
     profiler_capture_item = fragment["$defs"]["profilerCaptureItem"]
     assert profiler_capture_item["oneOf"] == [
@@ -308,3 +309,36 @@ def test_scenario_validate_authority_matches_run_preflight_for_every_step(monkey
         actions = [op.action for op in prepared.operations if op.action is not None]
         enforced = max_authority(actions).value
         assert planned == enforced, f"{verb}: validate={planned} run={enforced}"
+
+
+def test_structured_screenshot_capture_schema_matches_the_parser():
+    from cdpx import scenarios
+
+    validator = _scenario_schema_validator()
+    accepted = [
+        {"selector": "#rule-builder", "padding": 8},
+        {"clip": {"x": 0, "y": 40, "width": 1200, "height": 600}},
+        {"full_page": True},
+        {"selector": ".card", "full_page": False},
+    ]
+    rejected = [
+        {"selector": "#a", "clip": {"x": 0, "y": 0, "width": 1, "height": 1}},
+        {"selector": "#a", "full_page": True},
+        {"padding": 4},
+        {"clip": {"x": -1, "y": 0, "width": 1, "height": 1}},
+        {"clip": {"x": 0, "y": 0, "width": 0, "height": 1}},
+        {"selector": "#a", "padding": 600},
+        {"selector": "#a", "scale": 2},
+    ]
+    for options in accepted:
+        document = _example_scenario({"goto": "/", "capture": [{"screenshot": options}]})
+        assert validator.is_valid(document), options
+        scenarios.parse(document)
+    for options in rejected:
+        document = _example_scenario({"goto": "/", "capture": [{"screenshot": options}]})
+        assert not validator.is_valid(document), options
+        try:
+            scenarios.parse(document)
+        except scenarios.ScenarioUsageError:
+            continue
+        raise AssertionError(f"parser accepted {options}")

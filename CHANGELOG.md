@@ -5,6 +5,17 @@ cdpx uses semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `screenshot --selector CSS [--padding PX]` crops the capture to one
+  element box and `screenshot --clip X,Y,W,H` to a document region. The
+  page is neither scrolled nor modified; a visible region is captured
+  without `captureBeyondViewport`. The output adds `clip` (and `selector`,
+  `padding`). Scenario `capture`/`artifacts` lists accept the same options
+  as `{screenshot: {selector, padding}}`, `{screenshot: {clip: {...}}}` or
+  `{screenshot: {full_page: true}}`; several screenshots at one checkpoint
+  are numbered `-2`, `-3` after the first, which keeps its historical name.
+
 ### Fixed
 
 - The published `schemas/scenario-fragment-v1.json` now declares the
