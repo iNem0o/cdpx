@@ -35,12 +35,18 @@
           "type": "object",
           "additionalProperties": false,
           "minProperties": 1,
-          "description": "Deterministic time for every journey document; requires privileged authority.",
+          "description": "Deterministic time for every journey document; requires privileged authority. frozen_at and starts_at are mutually exclusive.",
+          "not": {"required": ["frozen_at", "starts_at"]},
           "properties": {
             "frozen_at": {
               "type": "string",
               "format": "date-time",
               "description": "ISO 8601 instant with an explicit offset; new Date(), Date() and Date.now() return it."
+            },
+            "starts_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "ISO 8601 instant with an explicit offset; new Date(), Date() and Date.now() start at it in each document, then advance with the real elapsed time so Date.now()-based debounces still fire."
             },
             "timezone": {
               "type": "string",

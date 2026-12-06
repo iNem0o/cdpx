@@ -4,7 +4,7 @@ title = "Interception, emulation and orchestration"
 status = "validated"
 summary = "Control network behavior around navigation or trusted clicks, emulate device constraints, capture attributed vitals in journeys, read iframes, run business scenarios and record/replay bounded browser actions."
 entrypoints = ["cdpx intercept", "cdpx emulate", "cdpx frame", "cdpx record", "cdpx replay", "cdpx scenario"]
-path_globs = ["src/cdpx/primitives/actions.py", "src/cdpx/primitives/inputs.py", "src/cdpx/primitives/emulation.py", "src/cdpx/primitives/interception.py", "src/cdpx/primitives/recording.py", "src/cdpx/journal.py", "src/cdpx/scenarios.py", "src/cdpx/scenario_compiler.py", "schemas/scenario-*.json", "tests/fixtures/interactions-rich.html", "tests/fixtures/intercept.html", "tests/fixtures/iframe.html", "tests/fixtures/scenarios/*.yml", "tests/fixtures/scenarios/fragments/*.yml", "tests/test_journal.py", "tests/test_scenarios.py", "src/cdpx/orchestration.py"]
+path_globs = ["src/cdpx/primitives/actions.py", "src/cdpx/primitives/inputs.py", "src/cdpx/primitives/emulation.py", "src/cdpx/primitives/interception.py", "src/cdpx/primitives/recording.py", "src/cdpx/journal.py", "src/cdpx/scenarios.py", "src/cdpx/scenario_compiler.py", "schemas/scenario-*.json", "tests/fixtures/interactions-rich.html", "tests/fixtures/intercept.html", "tests/fixtures/iframe.html", "tests/fixtures/clock.html", "tests/fixtures/scenarios/*.yml", "tests/fixtures/scenarios/fragments/*.yml", "tests/test_journal.py", "tests/test_scenarios.py", "src/cdpx/orchestration.py"]
 test_globs = ["tests/test_primitives.py::test_intercept*", "tests/test_cli.py::test_intercept*", "tests/test_primitives.py::test_emulate*", "tests/test_primitives.py::test_frame*", "tests/test_primitives.py::test_record*", "tests/test_primitives.py::test_replay*", "tests/test_primitives.py::test_run_action*", "tests/test_primitives.py::test_origin_guard*", "tests/test_cli.py::test_record*", "tests/test_cli.py::test_replay*", "tests/test_cli.py::test_emulate*", "tests/test_journal.py::*", "tests/test_scenarios.py::*", "tests/test_security_integration.py::test_missing_secret_ref_is_rejected_before_any_cdp_effect", "tests/e2e/test_e2e_chrome.py::test_intercept*", "tests/e2e/test_e2e_chrome.py::test_key_events*", "tests/e2e/test_e2e_chrome.py::test_record_replay*", "tests/e2e/test_e2e_chrome.py::test_emulate*", "tests/e2e/test_e2e_chrome.py::test_origin_guard*", "tests/e2e/test_e2e_chrome.py::test_declarative_scenario*", "tests/e2e/test_e2e_chrome.py::test_cli_slow_3g*", "tests/e2e/test_e2e_symfony.py::test_declarative_scenarios*", "tests/e2e/test_e2e_shopware.py::test_scenario_targets_real_shopware_fetch_profiler"]
 docs = ["docs/PRIMITIVES.md", "docs/VALIDATION.md"]
 expected_proofs = ["junit", "screenshot"]
@@ -452,14 +452,23 @@ Supported executable schema (`cdpx.scenario/v1`):
   They wrap every `goto` and trusted `click`, require `privileged`, clean up
   Fetch after each action, and aggregate bounded hits plus matched/effective
   counts in the result.
-- `context.clock`: optional `{frozen_at, timezone}` for deterministic
-  captures. `frozen_at` is an ISO 8601 instant with an explicit offset
-  (`2026-03-01T09:30:00+01:00` or `...Z`): every journey document then sees
-  `new Date()`, `Date()` and `Date.now()` return that instant, so relative
-  labels such as "11 minutes ago" render identically on every run. Dates built
-  from explicit arguments, `Date.parse`, timers and `performance.now()` are
-  untouched. `timezone` is an IANA identifier applied through
-  `Emulation.setTimezoneOverride`.
+- `context.clock`: optional `{frozen_at | starts_at, timezone}` for
+  deterministic captures. `frozen_at` is an ISO 8601 instant with an explicit
+  offset (`2026-03-01T09:30:00+01:00` or `...Z`): every journey document then
+  sees `new Date()`, `Date()` and `Date.now()` return that instant, so
+  relative labels such as "11 minutes ago" render identically on every run.
+  A frozen clock never advances, so code that measures elapsed time with
+  `Date.now()` stalls: a lodash-style debounce re-arms forever and, in an
+  admin such as Shopware 6.7, the click that should open a modal does
+  nothing. `starts_at` (same format, mutually exclusive with `frozen_at`)
+  selects a ticking clock instead: each document starts at that instant, then
+  `Date.now()` advances with the real time elapsed since the clock script ran
+  (`performance.now()`), so debounces and throttles fire while dates still
+  render near the declared instant. Every new document starts again at
+  `starts_at`. In both modes, Dates built from explicit arguments,
+  `Date.parse`, timers and `performance.now()` are untouched, and `Date()`
+  returns the string form of the same "now". `timezone` is an IANA identifier
+  applied through `Emulation.setTimezoneOverride`.
 - `context.init_scripts`: optional list of at most 10 UTF-8 script files
   (1,000,000 bytes each) run before the page's own scripts in every journey
   document, in declared order — to stub `Math.random`, seed feature flags or

@@ -3184,7 +3184,8 @@ def test_frozen_clock_and_init_scripts_wrap_every_document(mock, tmp_path):
     assert methods.index("Emulation.setTimezoneOverride") < first_navigation
     assert mock.commands_for("Emulation.setTimezoneOverride") == [{"timezoneId": "Europe/Paris"}]
     sources = [p["source"] for p in mock.commands_for("Page.addScriptToEvaluateOnNewDocument")]
-    assert "const frozen = 1772353800000;" in sources[0]
+    assert "const epoch = 1772353800000;" in sources[0]
+    assert "const ticking = false;" in sources[0]
     assert "init-script-canary-8812" in sources[1]
     removals = mock.commands_for("Page.removeScriptToEvaluateOnNewDocument")
     removed = [params["identifier"] for params in removals]
@@ -3222,7 +3223,14 @@ def test_scenario_validate_reports_clock_scripts_and_privileged(tmp_path, capsys
 @pytest.mark.parametrize(
     ("context", "message"),
     [
-        ({"clock": {}}, "frozen_at and/or timezone"),
+        ({"clock": {}}, "frozen_at or starts_at and/or timezone"),
+        ({"clock": {"starts_at": "2026-03-01T09:30:00"}}, "explicit offset"),
+        ({"clock": {"starts_at": 12}}, "starts_at must be an ISO 8601"),
+        (
+            {"clock": {"frozen_at": "2026-03-01T08:30:00Z", "starts_at": "2026-03-01T08:30:00Z"}},
+            "not both",
+        ),
+        ({"clock": {"mode": "ticking"}}, "unknown field"),
         ({"clock": {"frozen_at": "2026-03-01T09:30:00"}}, "explicit offset"),
         ({"clock": {"frozen_at": "yesterday"}}, "ISO 8601"),
         ({"clock": {"timezone": "Paris; drop"}}, "IANA"),
@@ -3255,6 +3263,67 @@ steps:
         encoding="utf-8",
     )
     assert scenarios.load(entrypoint, root=tmp_path).clock.epoch_ms == 1772353800000
+
+
+def test_ticking_clock_parses_and_registers_a_ticking_script(mock, tmp_path):
+    """starts_at selects the ticking clock: same epoch and registration as the
+    frozen clock, but the script advances Date.now() with performance.now()
+    and the run reports starts_at instead of frozen_at."""
+    entrypoint = tmp_path / "scenario.yml"
+    entrypoint.write_text(
+        """
+name: ticking_docs
+context:
+  base_url: http://shop.test
+  clock: {starts_at: 2026-03-01T08:30:00Z, timezone: Europe/Paris}
+steps:
+  - goto: /admin
+""",
+        encoding="utf-8",
+    )
+    scenario = scenarios.load(entrypoint, root=tmp_path)
+    clock = scenario.clock
+    assert clock is not None and clock.epoch_ms == 1772353800000
+    assert clock.mode == "ticking" and clock.frozen_at is None
+    assert scenarios.validation_result(scenario)["required_authority"] == "privileged"
+    with client_for(mock) as client:
+        result = scenarios.run(
+            client, scenario, evidence_root=tmp_path / "evidence", settle=0, context=orchestration()
+        )
+    assert result["verdict"] == "pass", result["findings"]
+    assert result["clock"] == {"starts_at": "2026-03-01T08:30:00+00:00", "timezone": "Europe/Paris"}
+    (source,) = [p["source"] for p in mock.commands_for("Page.addScriptToEvaluateOnNewDocument")]
+    assert "const epoch = 1772353800000;" in source
+    assert "const ticking = true;" in source
+    assert mock.new_document_scripts == {}
+
+
+def test_clock_source_modes_differ_only_by_the_ticking_flag():
+    frozen = emulation.clock_source(1772353800000)
+    ticking = emulation.clock_source(1772353800000, "ticking")
+    assert "const ticking = false;" in frozen and "const ticking = true;" in ticking
+    assert frozen.replace("false;", "true;", 1) == ticking
+    # The elapsed time comes from a monotonic clock captured when the
+    # document script starts; Dates built from explicit arguments are untouched.
+    assert "const origin = perfNow ? perfNow() : 0;" in ticking
+    assert "epoch + Math.floor(perfNow() - origin)" in ticking
+    assert "super(...args);" in ticking
+    assert "return new NativeDate(current()).toString();" in ticking
+    assert "__CDPX_" not in ticking
+
+
+@pytest.mark.parametrize(
+    ("epoch_ms", "mode", "message"),
+    [
+        (0, "fast", "clock mode must be one of frozen, ticking"),
+        (True, "ticking", "integer epoch milliseconds"),
+        (1.5, "frozen", "integer epoch milliseconds"),
+        (8_640_000_000_000_001, "ticking", "ECMAScript date range"),
+    ],
+)
+def test_clock_source_rejects_invalid_inputs(epoch_ms, mode, message):
+    with pytest.raises(ValueError, match=message):
+        emulation.clock_source(epoch_ms, mode)
 
 
 @pytest.mark.parametrize(

@@ -400,7 +400,17 @@ def test_published_scenario_context_matches_the_parser(tmp_path):
         }
     )
     assert validator.is_valid(document)
-    for bad in ({"clock": {}}, {"init_scripts": ["/abs.js"]}, {"init_scripts": []}):
+    ticking = _example_scenario({"goto": "/"})
+    ticking["context"]["clock"] = {"starts_at": "2026-03-01T08:30:00Z"}
+    assert validator.is_valid(ticking)
+    both = {"frozen_at": "2026-03-01T08:30:00Z", "starts_at": "2026-03-01T08:30:00Z"}
+    for bad in (
+        {"clock": {}},
+        {"clock": both},
+        {"clock": {"mode": "ticking"}},
+        {"init_scripts": ["/abs.js"]},
+        {"init_scripts": []},
+    ):
         candidate = _example_scenario({"goto": "/"})
         candidate["context"].update(bad)
         assert not validator.is_valid(candidate), bad

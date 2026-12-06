@@ -3837,6 +3837,78 @@ assertions:
     assert js.evaluate(c, "String(window.__cdpxSeed)") == "undefined"
 
 
+def _run_clock_scenario(c, base, tmp_path, clock: str, steps: str) -> dict:
+    tmp_path.mkdir()
+    (tmp_path / "scenario.yml").write_text(
+        f"""
+name: clock_debounce_real
+context:
+  base_url: {base}
+  clock: {clock}
+steps:
+  - goto: /clock.html
+{steps}
+""",
+        encoding="utf-8",
+    )
+    scenario = scenarios.load(tmp_path / "scenario.yml", root=tmp_path)
+    return scenarios.run(
+        c,
+        scenario,
+        evidence_root=tmp_path / "evidence",
+        context=OrchestrationContext.from_origins("http://127.0.0.1:*"),
+        settle=0,
+    )
+
+
+def test_declarative_scenario_ticking_clock_lets_debounces_fire_real(page, tmp_path):
+    """A Date.now()-based debounce never fires under the frozen clock, so a
+    click that opens a modal does nothing (the Shopware admin case). The
+    ticking clock starts at the same instant, then advances with real time:
+    the debounce fires, and explicit-argument Dates stay untouched."""
+    c, base = page
+    epoch = 1772353800000
+    frozen = _run_clock_scenario(
+        c,
+        base,
+        tmp_path / "frozen",
+        '{frozen_at: "2026-03-01T08:30:00Z"}',
+        "  - click: '#open'\n  - wait_ms: 500",
+    )
+    assert frozen["verdict"] == "pass", frozen["findings"]
+    assert js.evaluate(c, "document.getElementById('modal').hidden") is True
+    assert js.evaluate(c, "Date.now()") == epoch
+
+    ticking = _run_clock_scenario(
+        c,
+        base,
+        tmp_path / "ticking",
+        '{starts_at: "2026-03-01T08:30:00Z", timezone: Asia/Tokyo}',
+        "  - click: '#open'\n  - wait_visible: '#modal'",
+    )
+    assert ticking["verdict"] == "pass", ticking["findings"]
+    assert ticking["clock"] == {"starts_at": "2026-03-01T08:30:00Z", "timezone": "Asia/Tokyo"}
+    started = js.evaluate(c, "Date.parse(document.getElementById('started-at').textContent)")
+    assert epoch <= started < epoch + 5000
+    first = js.evaluate(c, "Date.now()")
+    time.sleep(0.2)
+    probe = json.loads(
+        js.evaluate(
+            c,
+            "JSON.stringify({now: Date.now(), implicit: new Date().getTime(),"
+            " call: Date.parse(Date()), year: new Date(2020, 0, 1).getFullYear(),"
+            " inst: new Date() instanceof Date, parsed: Date.parse('2000-01-01T00:00:00Z')})",
+        )
+    )
+    assert started <= first < epoch + 60_000
+    assert probe["now"] - first >= 150
+    assert probe["now"] <= probe["implicit"] < probe["now"] + 1000
+    # Date() has a one-second resolution string form.
+    assert probe["now"] - 2000 <= probe["call"] <= probe["implicit"]
+    assert probe["year"] == 2020 and probe["inst"] is True
+    assert probe["parsed"] == 946684800000
+
+
 @pytest.mark.scenario(
     feature="browser-capture-observability",
     journey="capture-page",

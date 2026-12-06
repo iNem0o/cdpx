@@ -183,14 +183,27 @@ class InitScript:
 
 @dataclass(frozen=True)
 class ClockSpec:
+    """Scenario clock: ``frozen_at`` pins "now", ``starts_at`` lets it tick."""
+
     frozen_at: str | None = None
     epoch_ms: int | None = None
     timezone: str | None = None
+    starts_at: str | None = None
+
+    @property
+    def mode(self) -> str | None:
+        if self.epoch_ms is None:
+            return None
+        return "ticking" if self.starts_at is not None else "frozen"
 
     def as_dict(self) -> dict[str, Any]:
         return {
             key: value
-            for key, value in (("frozen_at", self.frozen_at), ("timezone", self.timezone))
+            for key, value in (
+                ("frozen_at", self.frozen_at),
+                ("starts_at", self.starts_at),
+                ("timezone", self.timezone),
+            )
             if value is not None
         }
 
@@ -695,38 +708,52 @@ def parse(
 def _parse_clock(value: Any, where: str) -> ClockSpec:
     field = f"{where}context.clock"
     if not isinstance(value, dict) or not value:
-        raise ScenarioUsageError(f"{field} must be an object with frozen_at and/or timezone")
-    _unknown(value, {"frozen_at", "timezone"}, f"{field}.")
-    frozen_at = value.get("frozen_at")
+        raise ScenarioUsageError(
+            f"{field} must be an object with frozen_at or starts_at and/or timezone"
+        )
+    _unknown(value, {"frozen_at", "starts_at", "timezone"}, f"{field}.")
+    if "frozen_at" in value and "starts_at" in value:
+        raise ScenarioUsageError(
+            f"{field} accepts frozen_at (frozen) or starts_at (ticking), not both"
+        )
+    frozen_at = starts_at = None
     epoch_ms = None
-    if "frozen_at" in value:
-        if isinstance(frozen_at, datetime):
-            # YAML turns unquoted timestamps into datetime objects.
-            moment = frozen_at
-            frozen_at = frozen_at.isoformat()
-        elif isinstance(frozen_at, str) and frozen_at:
-            try:
-                moment = datetime.fromisoformat(frozen_at)
-            except ValueError as error:
-                raise ScenarioUsageError(
-                    f"{field}.frozen_at must be an ISO 8601 date-time"
-                ) from error
-        else:
-            raise ScenarioUsageError(f"{field}.frozen_at must be an ISO 8601 date-time")
-        if moment.tzinfo is None or moment.utcoffset() is None:
-            raise ScenarioUsageError(f"{field}.frozen_at requires an explicit offset (Z or +01:00)")
-        epoch_ms = round(moment.timestamp() * 1000)
-        try:
-            emulation.frozen_clock_source(epoch_ms)
-        except ValueError as error:
-            raise ScenarioUsageError(f"{field}.frozen_at: {error}") from error
+    for key, mode in (("frozen_at", "frozen"), ("starts_at", "ticking")):
+        if key in value:
+            instant, epoch_ms = _parse_clock_instant(value[key], f"{field}.{key}", mode)
+            if mode == "frozen":
+                frozen_at = instant
+            else:
+                starts_at = instant
     timezone = value.get("timezone")
     if "timezone" in value:
         try:
             emulation.validate_timezone(timezone)
         except ValueError as error:
             raise ScenarioUsageError(f"{field}.timezone: {error}") from error
-    return ClockSpec(frozen_at=frozen_at, epoch_ms=epoch_ms, timezone=timezone)
+    return ClockSpec(frozen_at=frozen_at, epoch_ms=epoch_ms, timezone=timezone, starts_at=starts_at)
+
+
+def _parse_clock_instant(value: Any, field: str, mode: str) -> tuple[str, int]:
+    if isinstance(value, datetime):
+        # YAML turns unquoted timestamps into datetime objects.
+        moment = value
+        value = value.isoformat()
+    elif isinstance(value, str) and value:
+        try:
+            moment = datetime.fromisoformat(value)
+        except ValueError as error:
+            raise ScenarioUsageError(f"{field} must be an ISO 8601 date-time") from error
+    else:
+        raise ScenarioUsageError(f"{field} must be an ISO 8601 date-time")
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise ScenarioUsageError(f"{field} requires an explicit offset (Z or +01:00)")
+    epoch_ms = round(moment.timestamp() * 1000)
+    try:
+        emulation.clock_source(epoch_ms, mode)
+    except ValueError as error:
+        raise ScenarioUsageError(f"{field}: {error}") from error
+    return value, epoch_ms
 
 
 def eval_expression(step: ScenarioStep) -> str:
@@ -857,7 +884,7 @@ def run(
 
     try:
         # Document-start preparation is registered before the first step so
-        # every journey document sees the frozen clock and the declared init
+        # every journey document sees the scenario clock and the declared init
         # scripts before its own scripts; registrations are removed below.
         _prepare_documents(client, scenario_spec, document_scripts)
         try:
@@ -958,9 +985,11 @@ def _prepare_documents(
     clock = scenario.clock
     if clock is not None and clock.timezone is not None:
         emulation.set_timezone(client, clock.timezone)
-    if clock is not None and clock.epoch_ms is not None:
+    if clock is not None and clock.epoch_ms is not None and clock.mode is not None:
         registered.append(
-            emulation.add_document_script(client, emulation.frozen_clock_source(clock.epoch_ms))
+            emulation.add_document_script(
+                client, emulation.clock_source(clock.epoch_ms, clock.mode)
+            )
         )
     for script in scenario.init_scripts:
         registered.append(emulation.add_document_script(client, script.source))
