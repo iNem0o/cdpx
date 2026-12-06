@@ -61,6 +61,13 @@ inspects and controls the per-workspace runtime container; the lifecycle
 semantics are documented in the [integration guide](INTEGRATION.md). Every
 other invocation is forwarded to the in-image CLI.
 
+Help has no side effect: `cdpx --help`, `cdpx <command> --help` (or `-h`)
+neither create `.cdpx/runtime/` nor compile a plan or start the runtime
+container. Help for `init`, `runtime` and `update` is printed by the launcher
+itself; every other help page is rendered by the in-image parser in a
+throwaway container without network or workspace mount. `cdpx --version` and
+`cdpx update` do not write to the workspace either.
+
 There is no `uninstall`, `doctor` or channel subcommand: removal is the
 manual procedure below, and image selection is release-controlled.
 

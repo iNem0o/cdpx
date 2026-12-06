@@ -19,6 +19,15 @@ cdpx uses semantic versioning.
   validate` and run results report whichever key was declared. The
   published schema declares the new key.
 
+### Fixed
+
+- `cdpx --help`, `cdpx <command> --help` and `-h` no longer create
+  `<workspace>/.cdpx/runtime/`, compile a plan or start the runtime
+  container. The launcher answers help for `init`, `runtime` and `update`
+  itself and renders every other help page with the in-image parser in a
+  throwaway container without network or workspace mount. `cdpx --version`
+  and `cdpx update` no longer create the runtime state directory either.
+
 ## [0.4.1] — 2026-12-05
 
 ### Added

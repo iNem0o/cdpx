@@ -362,6 +362,51 @@ update_launcher() {
     fi
 }
 
+help_requested() {
+    # Mirror argparse: -h/--help anywhere before a `--` separator asks for help.
+    for argument in "$@"; do
+        case "$argument" in
+            --) return 1 ;;
+            -h|--help) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+launcher_help() {
+    case "$1" in
+        init) printf 'usage: cdpx init\n\nScaffold cdpx.yaml at the workspace root.\n' ;;
+        runtime) printf 'usage: cdpx runtime plan|status|stop [--force]|reset --force\n\nInspect and control the per-workspace runtime container.\n' ;;
+        update) printf 'usage: cdpx update [--version vX.Y.Z]\n\nReplace this launcher with the stable installer of a release.\n' ;;
+    esac
+}
+
+show_help() {
+    # Help is side-effect free: no workspace discovery, no .cdpx/ directory,
+    # no plan compilation and no runtime container. Launcher commands answer
+    # locally; everything else is rendered by the in-image parser in a
+    # throwaway container without any workspace mount or network.
+    case "${1:-}" in
+        init|runtime|update)
+            launcher_help "$1"
+            exit 0
+            ;;
+    esac
+    docker_ready
+    help_image=$(image_ref)
+    exec docker run --rm \
+        --network none \
+        --user "$(id -u):$(id -g)" \
+        --read-only \
+        --security-opt no-new-privileges \
+        --cap-drop ALL \
+        --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m \
+        --workdir /tmp \
+        --env HOME=/tmp \
+        --entrypoint cdpx \
+        "$help_image" "$@"
+}
+
 WORKSPACE_OVERRIDE=${CDPX_WORKSPACE:-}
 case "${1:-}" in
     --workspace)
@@ -376,6 +421,10 @@ case "${1:-}" in
         ;;
 esac
 
+if help_requested "$@"; then
+    show_help "$@"
+fi
+
 docker_ready
 WORKSPACE=$(workspace_root)
 CURRENT_DIRECTORY=$(pwd -P)
@@ -389,8 +438,6 @@ LAUNCHER_LOCK="$STATE_DIR/launcher.lock"
 LOCK_HELD=no
 EXEC_ENV=""
 IMAGE_REF=$(image_ref)
-mkdir -p "$STATE_DIR"
-chmod 700 "$WORKSPACE/.cdpx" "$STATE_DIR"
 
 case "${1:-}" in
     --version)
@@ -411,6 +458,10 @@ case "${1:-}" in
         ;;
 esac
 
+# Only commands that may compile a plan or reach the runtime create the
+# private state directory; --version and update never write to the workspace.
+mkdir -p "$STATE_DIR"
+chmod 700 "$WORKSPACE/.cdpx" "$STATE_DIR"
 trap cleanup_launcher EXIT HUP INT TERM
 acquire_launcher_lock
 compile_plan

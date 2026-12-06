@@ -10,6 +10,10 @@ unset CDPX_WORKSPACE
 mkdir -p "$temporary/bin"
 cat > "$temporary/bin/docker" <<'EOF'
 #!/bin/sh
+# CDPX_DOCKER_LOG records every docker invocation, one per line.
+if [ -n "${CDPX_DOCKER_LOG:-}" ]; then
+  printf '%s\n' "$*" >> "$CDPX_DOCKER_LOG"
+fi
 case "$1" in
   info) exit 0 ;;
   container|inspect)
@@ -166,3 +170,45 @@ expect_usage_error "$temporary/workspace" "$root/cdpx" --workspace
 expect_usage_error "$temporary/workspace" "$root/cdpx" --workspace= runtime plan
 expect_usage_error "$temporary/workspace" env CDPX_WORKSPACE="$temporary/elsewhere" "$root/cdpx" runtime plan
 test ! -e "$temporary/elsewhere/.cdpx"
+
+# Help and --version are side-effect free: they create no .cdpx/ directory,
+# compile no plan and never start, create or exec into a runtime container.
+# In-image help runs in a throwaway container without any workspace mount.
+mkdir -p "$temporary/pristine/sub"
+help_log="$temporary/help-docker"
+expect_side_effect_free() {
+    : > "$help_log"
+    (
+        cd "$temporary/pristine/sub"
+        PATH="$temporary/bin:$PATH" \
+        CDPX_IMAGE_REF=example.invalid/cdpx@sha256:test \
+        CDPX_DOCKER_LOG="$help_log" \
+        CDPX_WORKSPACE="$temporary/pristine" \
+        "$@" >"$temporary/help-out"
+    )
+    test ! -e "$temporary/pristine/.cdpx"
+    test ! -e "$temporary/pristine/sub/.cdpx"
+    if grep -E '^(run --detach|start|exec|stop|rm)( |$)' "$help_log" >/dev/null; then
+        exit 1
+    fi
+    if grep 'cdpx.runtime_config\|--mount' "$help_log" >/dev/null; then
+        exit 1
+    fi
+}
+for help_args in "--help" "-h" "scenario run --help" "click -h" "--workspace=. --help"; do
+    # shellcheck disable=SC2086 # deliberate word splitting of the argument list
+    expect_side_effect_free "$root/cdpx" $help_args
+    grep -x "run --rm --network none .* --entrypoint cdpx example.invalid/cdpx@sha256:test .*-h.*" \
+        "$help_log" >/dev/null
+done
+grep -x "run --rm .* example.invalid/cdpx@sha256:test --workspace=. --help" "$help_log" >/dev/null && exit 1
+expect_side_effect_free "$root/cdpx" --version
+grep '"launcher_version":"0.4.1"' "$temporary/help-out" >/dev/null
+for launcher_command in init runtime "runtime stop" update; do
+    # shellcheck disable=SC2086
+    expect_side_effect_free "$root/cdpx" $launcher_command --help
+    grep "^usage: cdpx ${launcher_command%% *}" "$temporary/help-out" >/dev/null
+    test ! -s "$help_log"
+done
+# A --help after the `--` separator is data for the command, not a help request.
+expect_usage_error "$temporary/workspace" "$root/cdpx" runtime -- --help
