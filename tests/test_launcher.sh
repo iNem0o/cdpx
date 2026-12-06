@@ -53,7 +53,7 @@ chmod 0755 "$temporary/bin/docker"
 
 output=$(PATH="$temporary/bin:$PATH" CDPX_IMAGE_REF=example.invalid/cdpx@sha256:test \
     "$root/cdpx" --version)
-printf '%s\n' "$output" | grep '"launcher_version":"0.4.1"' >/dev/null
+printf '%s\n' "$output" | grep '"launcher_version":"0.5.0"' >/dev/null
 printf '%s\n' "$output" | grep '"image":"example.invalid/cdpx@sha256:test"' >/dev/null
 
 # The source launcher refuses to run without a baked digest.
@@ -203,7 +203,7 @@ for help_args in "--help" "-h" "scenario run --help" "click -h" "--workspace=. -
 done
 grep -x "run --rm .* example.invalid/cdpx@sha256:test --workspace=. --help" "$help_log" >/dev/null && exit 1
 expect_side_effect_free "$root/cdpx" --version
-grep '"launcher_version":"0.4.1"' "$temporary/help-out" >/dev/null
+grep '"launcher_version":"0.5.0"' "$temporary/help-out" >/dev/null
 for launcher_command in init runtime "runtime stop" update; do
     # shellcheck disable=SC2086
     expect_side_effect_free "$root/cdpx" $launcher_command --help
