@@ -6,6 +6,16 @@ LAUNCHER_VERSION="0.4.1"
 DEFAULT_IMAGE="ghcr.io/inem0o/cdpx@sha256:__CDPX_IMAGE_DIGEST__"
 INSTALL_URL="https://inem0o.github.io/cdpx/install"
 
+# Mirror of the in-image argparse surface used by help detection.
+# tests/test_tooling_contract.py keeps these lists equal to the parser.
+# Global options that consume the next token as their value:
+GLOBAL_VALUE_OPTIONS="--limit --max-actions --run-id --session --target --timeout"
+# Commands whose argparse.REMAINDER action captures every token from the
+# first positional on, so a later -h/--help is action text, not help:
+REMAINDER_COMMANDS="dom-diff emulate intercept record"
+# Their options that consume the next token as their value (command:option):
+REMAINDER_VALUE_OPTIONS="intercept:--rule intercept:--settle record:--output record:-o"
+
 die() {
     printf 'cdpx: %s\n' "$*" >&2
     exit 1
@@ -363,11 +373,33 @@ update_launcher() {
 }
 
 help_requested() {
-    # Mirror argparse: -h/--help anywhere before a `--` separator asks for help.
+    # Mirror argparse: -h/--help anywhere before a `--` separator asks for
+    # help, except once a REMAINDER command has started capturing its action.
+    command=""
+    skip_value=no
     for argument in "$@"; do
+        if [ "$skip_value" = "yes" ]; then
+            skip_value=no
+            continue
+        fi
         case "$argument" in
             --) return 1 ;;
             -h|--help) return 0 ;;
+        esac
+        if [ -z "$command" ]; then
+            case "$argument" in
+                -*) case " $GLOBAL_VALUE_OPTIONS " in *" $argument "*) skip_value=yes ;; esac ;;
+                *) command=$argument ;;
+            esac
+            continue
+        fi
+        case " $REMAINDER_COMMANDS " in
+            *" $command "*) ;;
+            *) continue ;;
+        esac
+        case "$argument" in
+            -*) case " $REMAINDER_VALUE_OPTIONS " in *" $command:$argument "*) skip_value=yes ;; esac ;;
+            *) return 1 ;;
         esac
     done
     return 1

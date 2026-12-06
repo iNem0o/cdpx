@@ -27,6 +27,8 @@ cdpx uses semantic versioning.
   itself and renders every other help page with the in-image parser in a
   throwaway container without network or workspace mount. `cdpx --version`
   and `cdpx update` no longer create the runtime state directory either.
+  A `-h`/`--help` inside the composed action of `dom-diff`, `emulate`,
+  `intercept` or `record` stays action text forwarded to the command.
 
 ## [0.4.1] — 2026-12-05
 

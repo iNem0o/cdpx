@@ -67,6 +67,10 @@ container. Help for `init`, `runtime` and `update` is printed by the launcher
 itself; every other help page is rendered by the in-image parser in a
 throwaway container without network or workspace mount. `cdpx --version` and
 `cdpx update` do not write to the workspace either.
+As in argparse, a `-h` or `--help` after `--`, or inside the composed action
+of `dom-diff`, `emulate`, `intercept` or `record` (for example
+`cdpx dom-diff type input --help`), is action text forwarded to the command,
+not a help request.
 
 There is no `uninstall`, `doctor` or channel subcommand: removal is the
 manual procedure below, and image selection is release-controlled.

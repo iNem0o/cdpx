@@ -212,3 +212,47 @@ for launcher_command in init runtime "runtime stop" update; do
 done
 # A --help after the `--` separator is data for the command, not a help request.
 expect_usage_error "$temporary/workspace" "$root/cdpx" runtime -- --help
+
+# REMAINDER commands (dom-diff, emulate, intercept, record) capture every
+# token from their first positional on as action text: a later -h/--help is
+# forwarded to the runtime with the action, never routed to the help
+# container. Options taking a value (global or per command) are skipped.
+forward_log="$temporary/forward-docker"
+expect_forwarded() {
+    : > "$forward_log"
+    (
+        cd "$temporary/workspace"
+        PATH="$temporary/bin:$PATH" \
+        CDPX_IMAGE_REF=example.invalid/cdpx@sha256:test \
+        CDPX_DOCKER_LOG="$forward_log" \
+        CDPX_TEST_LOG="$temporary/forward-compile" \
+        "$root/cdpx" "$@" >/dev/null
+    )
+    if grep '^run --rm --network none ' "$forward_log" >/dev/null; then
+        exit 1
+    fi
+    forwarded=$(grep '^exec --workdir ' "$forward_log" | tail -n 1)
+    case "$forwarded" in
+        *" cdpx $*") ;;
+        *) exit 1 ;;
+    esac
+}
+for help_flag in -h --help; do
+    expect_forwarded dom-diff type input "$help_flag"
+    expect_forwarded emulate mobile "$help_flag"
+    expect_forwarded emulate mobile type input "$help_flag"
+    expect_forwarded intercept --rule "*/api => 503" click button "$help_flag"
+    expect_forwarded record -o journal.ndjson type input "$help_flag"
+    expect_forwarded record --output journal.ndjson click "$help_flag"
+    expect_forwarded --session manifest.json --timeout 5 dom-diff click "$help_flag"
+    expect_forwarded dom-diff -- type input "$help_flag"
+done
+# Before the first positional, -h/--help is still genuine help.
+for help_args in "dom-diff --help" "emulate -h" "emulate --reset --help" \
+    "intercept --rule x --help" "record -o journal.ndjson -h" "record --output=x --help" \
+    "--session manifest.json dom-diff -h"; do
+    # shellcheck disable=SC2086
+    expect_side_effect_free "$root/cdpx" $help_args
+    grep "^run --rm --network none .* --entrypoint cdpx example.invalid/cdpx@sha256:test " \
+        "$help_log" >/dev/null
+done

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -8,6 +9,7 @@ from pathlib import Path
 
 import yaml
 
+from cdpx.cli import build_parser
 from cdpx.primitives import profiler
 
 
@@ -146,6 +148,48 @@ def test_portable_scripts_are_posix_and_shellcheck_clean():
         assert os.access(script, os.X_OK), f"not executable: {script}"
 
     subprocess.run(["shellcheck", *map(str, scripts)], check=True)
+
+
+def _launcher_word_list(name: str) -> set[str]:
+    match = re.search(rf'^{name}="([^"]*)"$', Path("cdpx").read_text(encoding="utf-8"), re.M)
+    assert match, f"launcher defines no {name}"
+    return set(match.group(1).split())
+
+
+def _value_options(parser: argparse.ArgumentParser) -> set[str]:
+    return {
+        option
+        for action in parser._actions
+        if action.option_strings and action.nargs != 0
+        for option in action.option_strings
+    }
+
+
+def test_launcher_help_detection_mirrors_the_parser_remainder_surface():
+    """The POSIX launcher decides help before reaching the in-image parser.
+    Its REMAINDER command list and value-taking options must match argparse,
+    otherwise -h/--help inside composed-action text is mistaken for help."""
+    parser = build_parser()
+    remainder: dict[str, argparse.ArgumentParser] = {}
+
+    def walk(current: argparse.ArgumentParser, path: tuple[str, ...]) -> None:
+        for action in current._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for name, child in action.choices.items():
+                    walk(child, (*path, name))
+            elif action.nargs == argparse.REMAINDER:
+                # The launcher only models top-level REMAINDER commands.
+                assert len(path) == 1, f"nested REMAINDER command: {' '.join(path)}"
+                remainder[path[0]] = current
+
+    walk(parser, ())
+    assert _launcher_word_list("GLOBAL_VALUE_OPTIONS") == _value_options(parser)
+    assert _launcher_word_list("REMAINDER_COMMANDS") == set(remainder)
+    assert _launcher_word_list("REMAINDER_VALUE_OPTIONS") == {
+        f"{command}:{option}"
+        for command, child in remainder.items()
+        for option in _value_options(child)
+    }
 
 
 def test_embedded_installer_resolves_the_public_bundle_symlink(tmp_path):
