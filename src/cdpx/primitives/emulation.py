@@ -82,34 +82,47 @@ def emulate(client: CDPClient, preset: str | None = None, reset: bool = False) -
     return {"preset": preset, "applied": True}
 
 
-# -- document-start scripts: frozen clock and declared init scripts ------------
+# -- document-start scripts: scenario clock and declared init scripts ----------
 
 _TIMEZONE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){0,2}\Z")
 
-_FROZEN_CLOCK_TEMPLATE = r"""
+CLOCK_MODES = ("frozen", "ticking")
+
+_CLOCK_TEMPLATE = r"""
 (() => {
-  // cdpx frozen clock: `new Date()`, `Date()` and `Date.now()` return a
-  // fixed instant so relative dates render identically on every run. Dates
-  // built from explicit arguments, timers and performance.now() are untouched.
-  const frozen = __CDPX_EPOCH_MS__;
+  // cdpx clock: `new Date()`, `Date()` and `Date.now()` start at a fixed
+  // instant so relative dates render identically on every run. A frozen
+  // clock stays there; a ticking clock then advances with the real time
+  // elapsed in this document (performance.now()), so debounces and
+  // throttles that measure Date.now() still fire. Dates built from explicit
+  // arguments, Date.parse, timers and performance.now() are untouched.
+  const epoch = __CDPX_EPOCH_MS__;
+  const ticking = __CDPX_TICKING__;
+  const marker = (ticking ? "ticking:" : "frozen:") + epoch;
   const NativeDate = globalThis.Date;
-  if (NativeDate.__cdpxFrozen === frozen) return;
-  class FrozenDate extends NativeDate {
+  if (NativeDate.__cdpxClock === marker) return;
+  const perf = globalThis.performance;
+  const perfNow = perf && typeof perf.now === "function" ? perf.now.bind(perf) : null;
+  const origin = perfNow ? perfNow() : 0;
+  const current = ticking && perfNow
+    ? () => epoch + Math.floor(perfNow() - origin)
+    : () => epoch;
+  class CdpxClockDate extends NativeDate {
     constructor(...args) {
       if (args.length === 0) {
-        super(frozen);
+        super(current());
       } else {
         super(...args);
       }
     }
     static now() {
-      return frozen;
+      return current();
     }
   }
-  Object.defineProperty(FrozenDate, "__cdpxFrozen", {value: frozen});
-  const CdpxDate = new Proxy(FrozenDate, {
+  Object.defineProperty(CdpxClockDate, "__cdpxClock", {value: marker});
+  const CdpxDate = new Proxy(CdpxClockDate, {
     apply() {
-      return new NativeDate(frozen).toString();
+      return new NativeDate(current()).toString();
     }
   });
   Object.defineProperty(globalThis, "Date", {
@@ -122,14 +135,22 @@ _FROZEN_CLOCK_TEMPLATE = r"""
 """
 
 
-def frozen_clock_source(epoch_ms: int) -> str:
-    """Return the closed document-start script that freezes ``Date``."""
+def clock_source(epoch_ms: int, mode: str = "frozen") -> str:
+    """Return the closed document-start script that pins ``Date``.
+
+    ``frozen`` keeps every implicit "now" at ``epoch_ms``; ``ticking`` starts
+    there and advances with the real time elapsed since the script ran.
+    """
+    if mode not in CLOCK_MODES:
+        raise ValueError(f"clock mode must be one of {', '.join(CLOCK_MODES)}")
     if isinstance(epoch_ms, bool) or not isinstance(epoch_ms, int):
-        raise ValueError("frozen clock requires integer epoch milliseconds")
+        raise ValueError("clock requires integer epoch milliseconds")
     # ECMAScript time values are bounded to +/- 8.64e15 ms.
     if not -8_640_000_000_000_000 <= epoch_ms <= 8_640_000_000_000_000:
-        raise ValueError("frozen clock outside the ECMAScript date range")
-    return _FROZEN_CLOCK_TEMPLATE.replace("__CDPX_EPOCH_MS__", str(epoch_ms))
+        raise ValueError("clock outside the ECMAScript date range")
+    return _CLOCK_TEMPLATE.replace("__CDPX_EPOCH_MS__", str(epoch_ms)).replace(
+        "__CDPX_TICKING__", "true" if mode == "ticking" else "false"
+    )
 
 
 def validate_timezone(value: Any) -> str:

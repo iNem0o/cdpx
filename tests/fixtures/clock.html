@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>cdpx fixtures — clock</title>
+</head>
+<body>
+  <p id="started-at"></p>
+  <button id="open" type="button">Open</button>
+  <div id="modal" hidden>Modal opened</div>
+  <script>
+    document.getElementById("started-at").textContent = new Date().toISOString();
+    // A lodash-style trailing debounce: it re-arms until Date.now() shows
+    // that `wait` milliseconds elapsed since the last call. Under a frozen
+    // clock the elapsed time stays 0 and the callback never runs.
+    function debounce(callback, wait) {
+      let lastCall = 0;
+      let timer = null;
+      function check() {
+        const elapsed = Date.now() - lastCall;
+        if (elapsed >= wait) {
+          timer = null;
+          callback();
+        } else {
+          timer = setTimeout(check, wait - elapsed);
+        }
+      }
+      return () => {
+        lastCall = Date.now();
+        if (timer === null) timer = setTimeout(check, wait);
+      };
+    }
+    const open = debounce(() => { document.getElementById("modal").hidden = false; }, 100);
+    document.getElementById("open").addEventListener("click", open);
+  </script>
+</body>
+</html>

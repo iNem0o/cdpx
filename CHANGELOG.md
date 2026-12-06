@@ -3,6 +3,33 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 cdpx uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Scenario `context.clock.starts_at` selects a ticking clock: every journey
+  document starts at that ISO 8601 instant (explicit offset required), then
+  `new Date()`, `Date()` and `Date.now()` advance with the real time elapsed
+  in the document (`performance.now()`). A frozen clock (`frozen_at`) never
+  advances, so a `Date.now()`-based debounce, such as the lodash-style ones
+  in the Shopware 6.7 administration, re-arms forever and a click that
+  should open a modal does nothing; the ticking clock lets it fire while
+  dates still render near the declared instant. `frozen_at` and `starts_at`
+  are mutually exclusive; `frozen_at` keeps its behavior, and `scenario
+  validate` and run results report whichever key was declared. The
+  published schema declares the new key.
+
+### Fixed
+
+- `cdpx --help`, `cdpx <command> --help` and `-h` no longer create
+  `<workspace>/.cdpx/runtime/`, compile a plan or start the runtime
+  container. The launcher answers help for `init`, `runtime` and `update`
+  itself and renders every other help page with the in-image parser in a
+  throwaway container without network or workspace mount. `cdpx --version`
+  and `cdpx update` no longer create the runtime state directory either.
+  A `-h`/`--help` inside the composed action of `dom-diff`, `emulate`,
+  `intercept` or `record` stays action text forwarded to the command.
+
 ## [0.4.1] — 2026-12-05
 
 ### Added

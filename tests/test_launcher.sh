@@ -10,6 +10,10 @@ unset CDPX_WORKSPACE
 mkdir -p "$temporary/bin"
 cat > "$temporary/bin/docker" <<'EOF'
 #!/bin/sh
+# CDPX_DOCKER_LOG records every docker invocation, one per line.
+if [ -n "${CDPX_DOCKER_LOG:-}" ]; then
+  printf '%s\n' "$*" >> "$CDPX_DOCKER_LOG"
+fi
 case "$1" in
   info) exit 0 ;;
   container|inspect)
@@ -166,3 +170,89 @@ expect_usage_error "$temporary/workspace" "$root/cdpx" --workspace
 expect_usage_error "$temporary/workspace" "$root/cdpx" --workspace= runtime plan
 expect_usage_error "$temporary/workspace" env CDPX_WORKSPACE="$temporary/elsewhere" "$root/cdpx" runtime plan
 test ! -e "$temporary/elsewhere/.cdpx"
+
+# Help and --version are side-effect free: they create no .cdpx/ directory,
+# compile no plan and never start, create or exec into a runtime container.
+# In-image help runs in a throwaway container without any workspace mount.
+mkdir -p "$temporary/pristine/sub"
+help_log="$temporary/help-docker"
+expect_side_effect_free() {
+    : > "$help_log"
+    (
+        cd "$temporary/pristine/sub"
+        PATH="$temporary/bin:$PATH" \
+        CDPX_IMAGE_REF=example.invalid/cdpx@sha256:test \
+        CDPX_DOCKER_LOG="$help_log" \
+        CDPX_WORKSPACE="$temporary/pristine" \
+        "$@" >"$temporary/help-out"
+    )
+    test ! -e "$temporary/pristine/.cdpx"
+    test ! -e "$temporary/pristine/sub/.cdpx"
+    if grep -E '^(run --detach|start|exec|stop|rm)( |$)' "$help_log" >/dev/null; then
+        exit 1
+    fi
+    if grep 'cdpx.runtime_config\|--mount' "$help_log" >/dev/null; then
+        exit 1
+    fi
+}
+for help_args in "--help" "-h" "scenario run --help" "click -h" "--workspace=. --help"; do
+    # shellcheck disable=SC2086 # deliberate word splitting of the argument list
+    expect_side_effect_free "$root/cdpx" $help_args
+    grep -x "run --rm --network none .* --entrypoint cdpx example.invalid/cdpx@sha256:test .*-h.*" \
+        "$help_log" >/dev/null
+done
+grep -x "run --rm .* example.invalid/cdpx@sha256:test --workspace=. --help" "$help_log" >/dev/null && exit 1
+expect_side_effect_free "$root/cdpx" --version
+grep '"launcher_version":"0.4.1"' "$temporary/help-out" >/dev/null
+for launcher_command in init runtime "runtime stop" update; do
+    # shellcheck disable=SC2086
+    expect_side_effect_free "$root/cdpx" $launcher_command --help
+    grep "^usage: cdpx ${launcher_command%% *}" "$temporary/help-out" >/dev/null
+    test ! -s "$help_log"
+done
+# A --help after the `--` separator is data for the command, not a help request.
+expect_usage_error "$temporary/workspace" "$root/cdpx" runtime -- --help
+
+# REMAINDER commands (dom-diff, emulate, intercept, record) capture every
+# token from their first positional on as action text: a later -h/--help is
+# forwarded to the runtime with the action, never routed to the help
+# container. Options taking a value (global or per command) are skipped.
+forward_log="$temporary/forward-docker"
+expect_forwarded() {
+    : > "$forward_log"
+    (
+        cd "$temporary/workspace"
+        PATH="$temporary/bin:$PATH" \
+        CDPX_IMAGE_REF=example.invalid/cdpx@sha256:test \
+        CDPX_DOCKER_LOG="$forward_log" \
+        CDPX_TEST_LOG="$temporary/forward-compile" \
+        "$root/cdpx" "$@" >/dev/null
+    )
+    if grep '^run --rm --network none ' "$forward_log" >/dev/null; then
+        exit 1
+    fi
+    forwarded=$(grep '^exec --workdir ' "$forward_log" | tail -n 1)
+    case "$forwarded" in
+        *" cdpx $*") ;;
+        *) exit 1 ;;
+    esac
+}
+for help_flag in -h --help; do
+    expect_forwarded dom-diff type input "$help_flag"
+    expect_forwarded emulate mobile "$help_flag"
+    expect_forwarded emulate mobile type input "$help_flag"
+    expect_forwarded intercept --rule "*/api => 503" click button "$help_flag"
+    expect_forwarded record -o journal.ndjson type input "$help_flag"
+    expect_forwarded record --output journal.ndjson click "$help_flag"
+    expect_forwarded --session manifest.json --timeout 5 dom-diff click "$help_flag"
+    expect_forwarded dom-diff -- type input "$help_flag"
+done
+# Before the first positional, -h/--help is still genuine help.
+for help_args in "dom-diff --help" "emulate -h" "emulate --reset --help" \
+    "intercept --rule x --help" "record -o journal.ndjson -h" "record --output=x --help" \
+    "--session manifest.json dom-diff -h"; do
+    # shellcheck disable=SC2086
+    expect_side_effect_free "$root/cdpx" $help_args
+    grep "^run --rm --network none .* --entrypoint cdpx example.invalid/cdpx@sha256:test " \
+        "$help_log" >/dev/null
+done
